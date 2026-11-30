@@ -1175,7 +1175,9 @@ class Juju:
         """Take a unit out of the model, once its ``remove`` has run."""
         del app._units[unit.id]
         del self._queues[app.name, unit.id]
-        app._contexts.pop(unit.id, None)
+        ctx = app._contexts.pop(unit.id, None)
+        if ctx is not None:
+            ctx.close()
         self._in_scope = {k for k in self._in_scope if k[:2] != (app.name, unit.id)}
         # Juju revokes leadership once the unit is dead, and a new leader is
         # elected after that.

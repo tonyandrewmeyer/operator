@@ -147,7 +147,7 @@ def _run(request: dict[str, Any], charm_cache: dict[str, Any] | None = None) -> 
             'hook_failed': True,
         }
         if event.action is not None:
-            response['action'] = action()
+            response['action'] = {**action(), 'stderr': _charm_dispatch.charm_stderr(e)}
         return response
     response: dict[str, Any] = {'state_out': _state_serde.encode_state(state_out)}
     if event.action is not None:

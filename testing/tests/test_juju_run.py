@@ -203,7 +203,8 @@ def test_charm_that_raises_fails_the_task_and_discards_changes(juju: testing.Juj
     assert task.status == 'failed'
     assert task.return_code == 1
     assert task.message == 'exit status 1'
-    assert 'RuntimeError: boom' in task.stderr
+    assert task.stderr.rstrip().splitlines()[-1] == 'RuntimeError: boom'
+    assert 'UncaughtCharmError' not in task.stderr
     assert task.results == {'partial': 'yes'}
     assert list(task.log) == ['starting']
     assert task._dispatch is not None and task._dispatch.error is not None
@@ -480,7 +481,8 @@ def test_worker_charm_raising_keeps_results_and_discards_state(worker_charm: pat
         task = excinfo.value.task
         assert task.return_code == 1
         assert task.results == {'partial': 'yes'}
-        assert 'RuntimeError: boom' in task.stderr
+        assert task.stderr.rstrip().splitlines()[-1] == 'RuntimeError: boom'
+        assert 'UncaughtCharmError' not in task.stderr
         assert app.leader.state == before
 
 

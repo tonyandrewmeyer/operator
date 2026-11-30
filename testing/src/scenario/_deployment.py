@@ -244,7 +244,7 @@ class Task:
     """Always empty: the charm runs in the test, so what it prints goes to the test's output."""
 
     stderr: str = ''
-    """The charm's traceback, if it raised."""
+    """The charm's own traceback, if it raised, as the charm process prints it."""
 
     message: str = ''
     """The message the charm passed to ``event.fail()``, or ``exit status 1`` if it raised.
@@ -278,6 +278,9 @@ class _ActionOutcome:
 
     error: _HookFailedError | None = None
     """What the charm raised, if it did."""
+
+    stderr: str = ''
+    """The charm's own traceback, if it raised, as the charm process prints it."""
 
 
 class _CharmForContext:
@@ -483,8 +486,17 @@ class _InProcessRunner(_Runner):
                 failure=e.message,
             )
         except _HookFailedError as e:
+            charm_error = e.cause.__cause__ if e.cause is not None else None
             return _ActionOutcome(
-                None, dict(ctx.action_results or {}), list(ctx.action_logs), error=e
+                None,
+                dict(ctx.action_results or {}),
+                list(ctx.action_logs),
+                error=e,
+                stderr=(
+                    _charm_dispatch.charm_stderr(charm_error)
+                    if charm_error is not None
+                    else e.traceback
+                ),
             )
         return _ActionOutcome(state_out, dict(ctx.action_results or {}), list(ctx.action_logs))
 
@@ -536,7 +548,11 @@ class _IsolatedRunner(_Runner):
         except _HookFailedError as e:
             action = e.action or {}
             return _ActionOutcome(
-                None, dict(action.get('results') or {}), list(action.get('logs') or ()), error=e
+                None,
+                dict(action.get('results') or {}),
+                list(action.get('logs') or ()),
+                error=e,
+                stderr=action.get('stderr') or e.traceback,
             )
         return _ActionOutcome(
             state_out,
@@ -1866,7 +1882,7 @@ class Juju:
                 'failed',
                 _actions.results_as_juju_returns(outcome.results),
                 return_code=1,
-                stderr=outcome.error.traceback,
+                stderr=outcome.stderr,
                 message='exit status 1',
                 log=tuple(outcome.logs),
                 _dispatch=dispatch,

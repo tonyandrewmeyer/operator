@@ -142,6 +142,15 @@ def charm_traceback(error: BaseException) -> str:
     return ''.join(traceback.format_exception(charm_exception(error)))
 
 
+def charm_stderr(error: BaseException) -> str:
+    """What the charm process would have printed to stderr: the charm's own exception's traceback.
+
+    Unlike :func:`charm_traceback`, never the ``UncaughtCharmError`` wrapper,
+    since there's no ``Context`` in a real charm process.
+    """
+    return ''.join(traceback.format_exception(error.__cause__ or error))
+
+
 def machine_id(machines: Mapping[str, int], app_name: str, unit_id: int) -> str | None:
     """The unit's machine, as Juju gives it in ``JUJU_MACHINE_ID``; none on Kubernetes."""
     machine = machines.get(f'{app_name}/{unit_id}')

@@ -27,7 +27,7 @@ def h(event):
 def init():
     juju.observe("config_changed", h)
 `}}},
-		MaxSteps: DefaultMaxSteps, MaxAllocs: DefaultMaxAllocs, Logger: nopLogger{},
+		MaxSteps: DefaultMaxSteps, MaxAllocs: DefaultMaxAllocs, MaxDuration: NoDeadline, Logger: nopLogger{},
 	})
 	if err != nil {
 		t.Fatal(err)

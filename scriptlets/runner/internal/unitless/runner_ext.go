@@ -6,10 +6,12 @@ package unitless
 
 import (
 	"context"
+	"time"
 
 	"github.com/canonical/starform/starform"
 
 	domainunitless "scriptlet-runner/internal/domainunitless"
+	"scriptlet-runner/internal/scriptlet"
 )
 
 // Default limits, as the unitless manifold passes them to the worker.
@@ -18,8 +20,12 @@ const (
 	DefaultMaxSteps  = defaultMaxSteps
 )
 
-// IntentSetStatusType re-exports the set-status intent type.
-const IntentSetStatusType = IntentSetStatus
+// NoDeadline is the MaxDuration the runner passes to Juju's executor. Juju
+// bounds loading and each event by wall-clock time (defaultMaxDuration), but
+// time depends on the machine, so the runner doesn't model it: steps and
+// allocations are the limits it reports exactly. Validate rejects a zero
+// MaxDuration, so this is a duration long enough never to fire.
+const NoDeadline = 100 * 365 * 24 * time.Hour
 
 // ProbeExecutor is a Juju starformExecutor whose limits can be changed
 // between Handle calls, so the runner can bisect for the steps and
@@ -43,7 +49,7 @@ func NewProbeExecutor(ctx context.Context, cfg ExecutorConfig) (*ProbeExecutor, 
 		return nil, err
 	}
 	options := &starform.ScriptSetOptions{
-		App:            newAppObject(),
+		App:            globalEnv().App(),
 		Logger:         cfg.Logger,
 		RequiredSafety: requiredSafety,
 		MaxAllocs:      cfg.MaxAllocs,
@@ -57,17 +63,20 @@ func NewProbeExecutor(ctx context.Context, cfg ExecutorConfig) (*ProbeExecutor, 
 	for i, s := range cfg.Scriptlet.Sources {
 		sources[i] = s
 	}
+	ctx, cancel := context.WithTimeout(ctx, cfg.MaxDuration)
+	defer cancel()
 	if err := scriptSet.LoadSources(ctx, sources); err != nil {
 		return nil, err
 	}
-	return &ProbeExecutor{exec: &starformExecutor{scriptSet: scriptSet}, options: options}, nil
+	exec := &starformExecutor{scriptSet: scriptSet, maxDuration: cfg.MaxDuration}
+	return &ProbeExecutor{exec: exec, options: options}, nil
 }
 
 // Handle runs Juju's starformExecutor.Handle with the given limits. The
 // logger can't be swapped here: starform binds print and debug to the logger
 // it had when the sources were loaded, so callers pass a logger they can
 // redirect.
-func (p *ProbeExecutor) Handle(ctx context.Context, event domainunitless.Event, maxSteps, maxAllocs int64) ([]Intent, error) {
+func (p *ProbeExecutor) Handle(ctx context.Context, event domainunitless.Event, maxSteps, maxAllocs int64) ([]scriptlet.Intent, error) {
 	p.options.MaxSteps = maxSteps
 	p.options.MaxAllocs = maxAllocs
 	return p.exec.Handle(ctx, event)

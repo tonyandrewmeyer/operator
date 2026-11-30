@@ -450,7 +450,7 @@ func TestProbeExecutorMatchesJujuExecutor(t *testing.T) {
 		b, _ := os.ReadFile(filepath.Join(root, "scriptlets", p))
 		srcs = append(srcs, domainunitless.ScriptSource{LoadPath: p, Source: string(b)})
 	}
-	cfg := unitless.ExecutorConfig{Scriptlet: domainunitless.ScriptletApplication{Sources: srcs}, MaxSteps: 100_000, MaxAllocs: 10 << 20, Logger: &captureLogger{}}
+	cfg := unitless.ExecutorConfig{Scriptlet: domainunitless.ScriptletApplication{Sources: srcs}, MaxSteps: 100_000, MaxAllocs: 10 << 20, MaxDuration: unitless.NoDeadline, Logger: &captureLogger{}}
 	ctx := context.Background()
 	juju, err := unitless.NewStarformExecutor(ctx, cfg)
 	if err != nil {

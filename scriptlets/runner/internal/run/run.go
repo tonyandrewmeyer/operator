@@ -20,6 +20,7 @@ import (
 
 	"scriptlet-runner/internal/charm"
 	domainunitless "scriptlet-runner/internal/domainunitless"
+	"scriptlet-runner/internal/scriptlet"
 	"scriptlet-runner/internal/unitless"
 )
 
@@ -67,7 +68,7 @@ type Event struct {
 	Attrs json.RawMessage `json:"attrs,omitempty"`
 }
 
-// Intent is Juju's unitless.Intent, as JSON.
+// Intent is Juju's scriptlet.Intent, as JSON.
 type Intent struct {
 	Type string         `json:"type"`
 	Args map[string]any `json:"args"`
@@ -215,7 +216,7 @@ func (r *Runner) Run(ctx context.Context, root string, event Event, opts Options
 
 	var logs []LogEntry
 	l.logger.sink = &logs
-	var intents []unitless.Intent
+	var intents []scriptlet.Intent
 	herr := guard(func() (err error) {
 		intents, err = l.exec.Handle(ctx, ev, opts.MaxSteps, opts.MaxAllocs)
 		return err
@@ -320,6 +321,7 @@ func (r *Runner) load(ctx context.Context, ch *charm.Charm, opts Options) *loade
 		return unitless.ExecutorConfig{
 			Scriptlet: domainunitless.ScriptletApplication{Sources: sources},
 			MaxSteps:  steps, MaxAllocs: allocs, Logger: logger,
+			MaxDuration: unitless.NoDeadline,
 		}
 	}
 	var logs []LogEntry

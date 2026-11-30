@@ -113,7 +113,7 @@ def test_header_has_versions(pytester: pytest.Pytester):
     result = pytester.runpytest()
     result.stdout.fnmatch_lines([
         'scriptlet runner: *runner',
-        'scriptlet runner versions: juju 4.2-beta1 (145ae4877aba, untagged), '
+        'scriptlet runner versions: juju 4.2-beta1 (e1fccb82cf01, untagged), '
         'starform v0.0.0-*, '
         'starlark v0.0.0-*, go1.*, protocol 1',
     ])

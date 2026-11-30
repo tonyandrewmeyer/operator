@@ -23,9 +23,9 @@ import (
 	"scriptlet-runner/internal/run"
 )
 
-// JujuCommit is the juju/juju commit the files in internal/unitless and
-// internal/domainunitless were copied from.
-const JujuCommit = "145ae4877aba52e983dd426bf7a5009d7363fd6d"
+// JujuCommit is the juju/juju commit the files in internal/scriptlet,
+// internal/unitless and internal/domainunitless were copied from.
+const JujuCommit = "e1fccb82cf01ae203f1b4bd43401c39902778ef8"
 
 // JujuTag is the juju/juju release tag that JujuCommit is, or "" when the
 // commit isn't in any release yet (reported as null).

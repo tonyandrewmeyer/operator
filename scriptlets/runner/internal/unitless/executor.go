@@ -1,4 +1,4 @@
-// Code copied from juju/juju internal/worker/unitless/executor.go at commit 145ae4877aba52e983dd426bf7a5009d7363fd6d.
+// Code copied from juju/juju internal/worker/unitless/executor.go at commit e1fccb82cf01ae203f1b4bd43401c39902778ef8.
 // Do not edit: only the import paths of Juju-internal packages are rewritten
 // (see scripts/check-juju-copy.sh). Everything after this header is Juju's.
 
@@ -11,6 +11,7 @@ import (
 	"context"
 	"reflect"
 	"sort"
+	"time"
 
 	"github.com/canonical/starform/starform"
 	"github.com/canonical/starlark/starlark"
@@ -19,6 +20,7 @@ import (
 	coreerrors "scriptlet-runner/internal/coreerrors"
 	domainunitless "scriptlet-runner/internal/domainunitless"
 	"scriptlet-runner/internal/errors"
+	"scriptlet-runner/internal/scriptlet"
 )
 
 const requiredSafety = starlark.MemSafe | starlark.CPUSafe | starlark.TimeSafe | starlark.IOSafe
@@ -36,6 +38,10 @@ type ExecutorConfig struct {
 	// during a single scriptlet function execution.
 	MaxSteps int64
 
+	// MaxDuration limits the wall-clock time that can elapse during
+	// a single scriptlet function execution.
+	MaxDuration time.Duration
+
 	// Logger logs scriptlet output.
 	Logger starform.Logger
 }
@@ -50,6 +56,9 @@ func (cfg ExecutorConfig) Validate() error {
 	if cfg.MaxSteps < 0 {
 		return errors.New("negative MaxSteps not valid").Add(coreerrors.NotValid)
 	}
+	if cfg.MaxDuration <= 0 {
+		return errors.New("non-positive MaxDuration not valid").Add(coreerrors.NotValid)
+	}
 	if cfg.Logger == nil {
 		return errors.New("nil Logger not valid").Add(coreerrors.NotValid)
 	}
@@ -58,7 +67,7 @@ func (cfg ExecutorConfig) Validate() error {
 
 // Executor handles event and returns the collected intents.
 type Executor interface {
-	Handle(context.Context, domainunitless.Event) ([]Intent, error)
+	Handle(context.Context, domainunitless.Event) ([]scriptlet.Intent, error)
 }
 
 // ExecutorFactory creates an executor for a loaded application scriptlet.
@@ -70,8 +79,9 @@ func NewStarformExecutor(ctx context.Context, cfg ExecutorConfig) (Executor, err
 		return nil, errors.Capture(err)
 	}
 
+	registry := globalEnv()
 	scriptSet, err := starform.NewScriptSet(&starform.ScriptSetOptions{
-		App:            newAppObject(),
+		App:            registry.App(),
 		Logger:         cfg.Logger,
 		RequiredSafety: requiredSafety,
 		MaxAllocs:      cfg.MaxAllocs,
@@ -81,44 +91,38 @@ func NewStarformExecutor(ctx context.Context, cfg ExecutorConfig) (Executor, err
 		return nil, errors.Errorf("creating Starform script set: %w", err)
 	}
 
+	ctx, cancel := context.WithTimeout(ctx, cfg.MaxDuration)
+	defer cancel()
+
 	if err := scriptSet.LoadSources(ctx, transform.Slice(cfg.Scriptlet.Sources, func(s domainunitless.ScriptSource) starform.ScriptSource {
 		return s
 	})); err != nil {
 		return nil, errors.Errorf("loading Starform script sources: %w", err)
 	}
 
-	return &starformExecutor{scriptSet: scriptSet}, nil
-}
-
-func newAppObject() *starform.AppObject {
-	return &starform.AppObject{
-		Name: "juju",
-		Methods: []*starlark.Builtin{
-			// TODO (manadart 2026-07-06): There will be two builtin types.
-			// 1) Those that append intents (like this one), which will be
-			//    reusable in agents and probably live in a scriptlet domain.
-			// 2) Those that query external state, and will *not* be common.
-			//    This is because agents will need to go via an API, and
-			//    server-side workers directly via domain services.
-			// I forsee a visitor defined in the domain, which will add all
-			// the intent builtins to a script set.
-			setStatusBuiltin,
-		},
+	ret := &starformExecutor{
+		scriptSet:   scriptSet,
+		maxDuration: cfg.MaxDuration,
 	}
+	return ret, nil
 }
 
 type starformExecutor struct {
-	scriptSet *starform.ScriptSet
+	scriptSet   *starform.ScriptSet
+	maxDuration time.Duration
 }
 
 // Handle handles a single Event, by dispatching it to the Scriptlet associated
 // with the event name, and returning the resulting intents.
-func (e *starformExecutor) Handle(ctx context.Context, event domainunitless.Event) ([]Intent, error) {
+func (e *starformExecutor) Handle(ctx context.Context, event domainunitless.Event) ([]scriptlet.Intent, error) {
+	ctx, cancel := context.WithTimeout(ctx, e.maxDuration)
+	defer cancel()
+
 	attrs, err := attrsToStarlark(event.Attrs)
 	if err != nil {
 		return nil, errors.Errorf("serialising event attrs: %w", err)
 	}
-	collector := IntentCollector{}
+	collector := scriptlet.IntentCollector{}
 	eo := starform.EventObject{
 		Name:  event.Name.String(),
 		Attrs: attrs,

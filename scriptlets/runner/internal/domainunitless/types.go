@@ -1,4 +1,4 @@
-// Code copied from juju/juju domain/unitless/types.go at commit 145ae4877aba52e983dd426bf7a5009d7363fd6d.
+// Code copied from juju/juju domain/unitless/types.go at commit e1fccb82cf01ae203f1b4bd43401c39902778ef8.
 // Do not edit: only the import paths of Juju-internal packages are rewritten
 // (see scripts/check-juju-copy.sh). Everything after this header is Juju's.
 
@@ -11,6 +11,7 @@ import (
 	"context"
 
 	coreapplication "scriptlet-runner/internal/coreapplication"
+	corecharm "scriptlet-runner/internal/corecharm"
 	coreerrors "scriptlet-runner/internal/coreerrors"
 	corelife "scriptlet-runner/internal/corelife"
 	"scriptlet-runner/internal/errors"
@@ -22,6 +23,10 @@ type ScriptletApplication struct {
 	UUID coreapplication.UUID
 	Name string
 	Life corelife.Value
+
+	// CharmUUID identifies the charm whose sources are loaded, so consumers can
+	// detect a refresh even when the sources are unchanged.
+	CharmUUID corecharm.ID
 
 	// Sources are the Starform sources to load.
 	Sources []ScriptSource

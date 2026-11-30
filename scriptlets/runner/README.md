@@ -109,7 +109,7 @@ logs and budgets. `error` is as for a run, in phase `charm` or `load`.
 `ok`):
 
 ```json
-{"protocol": 1, "juju_commit": "145ae4877aba52e983dd426bf7a5009d7363fd6d",
+{"protocol": 1, "juju_commit": "e1fccb82cf01ae203f1b4bd43401c39902778ef8",
  "juju_tag": null, "juju_version": "4.2-beta1",
  "starform": "v0.0.0-20260521120235-5b4249f3efd2",
  "starlark": "v0.0.0-20250127110116-8c33ed2b410b", "go": "go1.26.0"}
@@ -117,7 +117,7 @@ logs and budgets. `error` is as for a run, in phase `charm` or `load`.
 
 `juju_commit` is the `juju/juju` commit the copied files came from,
 `juju_tag` the release tag at that commit (null while the commit isn't in a
-release: no tag contains `145ae48` yet), and `juju_version` the version in
+release: no tag contains `e1fccb8` yet), and `juju_version` the version in
 Juju's `core/version/version.go` at the commit, which is what a controller
 built from it reports. `check-juju-copy.sh` checks all three.
 

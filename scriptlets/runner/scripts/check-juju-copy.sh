@@ -18,7 +18,9 @@ check() { # juju-path local-path
         -e 's#"github.com/juju/juju/core/errors"#"scriptlet-runner/internal/coreerrors"#' \
         -e 's#"github.com/juju/juju/domain/unitless"#"scriptlet-runner/internal/domainunitless"#' \
         -e 's#"github.com/juju/juju/core/application"#"scriptlet-runner/internal/coreapplication"#' \
-        -e 's#"github.com/juju/juju/core/life"#"scriptlet-runner/internal/corelife"#' >"$tmp"
+        -e 's#"github.com/juju/juju/core/charm"#"scriptlet-runner/internal/corecharm"#' \
+        -e 's#"github.com/juju/juju/core/life"#"scriptlet-runner/internal/corelife"#' \
+        -e 's#"github.com/juju/juju/internal/scriptlet"#"scriptlet-runner/internal/scriptlet"#' >"$tmp"
     if tail -n +5 "$here/$2" | diff -u "$tmp" - >/dev/null; then
         echo "same: $1"
     else
@@ -28,7 +30,10 @@ check() { # juju-path local-path
     fi
     rm -f "$tmp"
 }
-for f in executor intent setstatus scriptlet; do
+for f in doc intent registry setstatus; do
+    check "internal/scriptlet/$f.go" "internal/scriptlet/$f.go"
+done
+for f in executor scriptlet environment; do
     check "internal/worker/unitless/$f.go" "internal/unitless/$f.go"
 done
 check domain/unitless/types.go internal/domainunitless/types.go

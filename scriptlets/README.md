@@ -61,6 +61,10 @@ assert exc.value.phase == 'event'
 Steps are exact; allocations are starlark's estimate and can differ by a
 few bytes between build platforms, so assert them with headroom.
 
+Juju also stops loading, and each event, after 5 seconds of wall-clock time.
+The runner doesn't: time depends on the machine, so it would make tests
+flaky. The step limit is the one to watch.
+
 ## pytest plugin
 
 Installed with the package (entry point `pytest11`). It adds:

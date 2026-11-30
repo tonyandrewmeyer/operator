@@ -223,6 +223,7 @@ def test_garbage_collected_context_stops_runner():
     assert backend.returncode == 0
 
 
+@pytest.mark.skipif(not pathlib.Path('/proc').is_dir(), reason='lists processes via /proc')
 def test_failed_start_leaves_no_process(tmp_path: pathlib.Path):
     before = set(os.listdir('/proc'))
     with pytest.raises(Exception, match='while loops') as exc:

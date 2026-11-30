@@ -20,7 +20,7 @@ from collections.abc import Collection, Generator
 _unreadable: frozenset[str] = frozenset()
 
 
-def _canonical(secret_id: str) -> str:
+def canonical(secret_id: str) -> str:
     # Secret IDs may or may not carry the "secret:" prefix, and may carry a model UUID.
     return secret_id.split('/')[-1].removeprefix('secret:')
 
@@ -30,7 +30,7 @@ def unreadable(secret_ids: Collection[str]) -> Generator[None]:
     """For the duration, the secrets with these IDs exist but can't be read."""
     global _unreadable
     saved = _unreadable
-    _unreadable = frozenset(_canonical(s) for s in secret_ids)
+    _unreadable = frozenset(canonical(s) for s in secret_ids)
     try:
         yield
     finally:
@@ -43,4 +43,4 @@ def current() -> list[str]:
 
 
 def is_unreadable(secret_id: str) -> bool:
-    return _canonical(secret_id) in _unreadable
+    return canonical(secret_id) in _unreadable

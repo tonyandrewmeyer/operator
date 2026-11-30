@@ -1779,6 +1779,43 @@ class Juju:
         del self._state.user_secrets[secret.id]
         self._sync_secrets()
 
+    def trigger_secret_rotation(self, secret_id: str) -> None:
+        """Make a charm's secret due for rotation, as its rotation policy's time arriving would.
+
+        Juju runs ``secret-rotate`` on the secret's owner (the leader, for an
+        application's secret) when the time comes; there is no clock here, so
+        this is that moment. If the owner doesn't create a new revision in
+        the hook, Juju makes it due again five minutes later; call this again
+        for that.
+
+        Args:
+            secret_id: The secret's ID.
+
+        Raises:
+            JujuError: if no charm owns a secret with this ID, or it has no
+                rotation policy, so Juju would never rotate it.
+        """
+        self._check_open()
+        wanted = _secret_access.canonical(secret_id)
+        for app in self._state.apps.values():
+            for unit in app._live_units:
+                for secret in unit._state.secrets:
+                    mine = secret.owner == 'unit' or (secret.owner == 'app' and unit.is_leader)
+                    if not mine or _secret_access.canonical(secret.id) != wanted:
+                        continue
+                    if secret.rotate is None or str(secret.rotate.value) == 'never':
+                        raise JujuError(
+                            f'Secret {secret_id} has no rotation policy, so Juju never rotates it.'
+                        )
+                    self._enqueue(
+                        app,
+                        unit.id,
+                        _Event('secret_rotate', secret=secret),
+                        rebind=_Rebind('secret', secret.id),
+                    )
+                    return
+        raise JujuError(f'No charm owns a secret {secret_id}.')
+
     def _user_secret(self, identifier: str) -> _UserSecret:
         for secret in self._state.user_secrets.values():
             if identifier in (secret.id, secret.name):
@@ -1936,7 +1973,7 @@ class Juju:
         state_in = unit._state
         seed = f'{self.uuid}/{unit.name}/{self._state.dispatches}'
         self._state.dispatches += 1
-        with _secret_access.unreadable(self._unreadable_secrets(app)):
+        with _secret_access.unreadable(self._unreadable_secrets(app, unit)):
             outcome = app._runner.run_action(
                 unit.id, event, state_in, seed, skip_checks=undeclared
             )
@@ -2576,21 +2613,32 @@ class Juju:
         self._state.dispatches += 1
         runner = app._fresh_process_runner() if fresh_process else app._runner
         try:
-            with _secret_access.unreadable(self._unreadable_secrets(app)):
+            with _secret_access.unreadable(self._unreadable_secrets(app, unit)):
                 state_out = runner.run(unit.id, event, state_in, seed)
         except _HookFailedError as e:
             self._fail(app, unit, event, e, state_in)
             return
         self._commit(app, unit, event, state_in, state_out)
 
-    def _unreadable_secrets(self, app: App) -> list[str]:
-        """The user secrets that exist but haven't been granted to ``app``.
+    def _unreadable_secrets(self, app: App, unit: Unit) -> list[str]:
+        """The secrets that exist but that ``unit`` can't read.
 
-        Its units get "permission denied" reading one of these, where a
-        secret that doesn't exist at all is "not found" (see
-        :mod:`._secret_access`).
+        User secrets not granted to its application, and other applications'
+        secrets not granted to it or its application. Reading one of these
+        is "permission denied", where a secret that doesn't exist at all is
+        "not found" (see :mod:`._secret_access`).
         """
-        return [s.id for s in self._state.user_secrets.values() if app.name not in s.grants]
+        ids = [s.id for s in self._state.user_secrets.values() if app.name not in s.grants]
+        granted = self._state.granted.get((app.name, unit.id), set())
+        for other in self._state.apps.values():
+            if other is app:
+                continue
+            for owner in other._live_units:
+                for secret in owner._state.secrets:
+                    mine = secret.owner == 'unit' or (secret.owner == 'app' and owner.is_leader)
+                    if mine and secret.id not in granted:
+                        ids.append(secret.id)
+        return ids
 
     def _commit(
         self, app: App, unit: Unit, event: _Event, state_in: State, state_out: State

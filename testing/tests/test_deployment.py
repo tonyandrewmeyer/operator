@@ -1386,6 +1386,17 @@ def test_removing_a_unit_tears_it_down_and_its_peers_see_it_depart(juju: Juju):
     assert doomed.state.get_relations('replicas') == ()
 
 
+def test_removing_a_unit_removes_its_temporary_directory(juju: Juju):
+    app = deploy_mycharm(juju, num_units=2)
+    juju.settle()
+    path = pathlib.Path(app._contexts[1]._tmp_path)
+    assert path.exists()
+    juju.remove_unit(app, num_units=1)
+    juju.settle()
+    assert not path.exists()
+    assert pathlib.Path(app._contexts[0]._tmp_path).exists()
+
+
 def test_a_removed_unit_runs_nothing_else_it_had_pending(juju: Juju):
     app = deploy_mycharm(juju, num_units=3)
     juju.settle()

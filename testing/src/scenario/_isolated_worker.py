@@ -9,7 +9,9 @@ from stdin and writes responses to stdout, importing the charm once.
 request, from a file, and exits.
 
 A response is ``{"state_out": ...}`` or ``{"error": <traceback>}``, with
-``"hook_failed": true`` when the error is the charm's own.
+``"hook_failed": true`` when the error is the charm's own. For an action
+event, either also has ``"action"``: the action's ``results`` and ``logs``,
+and its ``failure`` message if the charm called ``event.fail()``.
 """
 
 from __future__ import annotations
@@ -45,7 +47,15 @@ def _run(request: dict[str, Any], charm_cache: dict[str, Any] | None = None) -> 
         if entry not in sys.path:
             sys.path.insert(0, entry)
 
-    from scenario import Context, _charm_dispatch, _charm_mocking, _state_serde, _unit_filesystem
+    from ops._private.harness import ActionFailed
+    from scenario import (
+        Context,
+        State,
+        _charm_dispatch,
+        _charm_mocking,
+        _state_serde,
+        _unit_filesystem,
+    )
     from scenario.errors import UncaughtCharmError
 
     charm_source = request['charm_source']
@@ -95,11 +105,23 @@ def _run(request: dict[str, Any], charm_cache: dict[str, Any] | None = None) -> 
     ctx._wrap_charm_errors = True
     if request.get('workload_root') is not None:
         ctx._workload_root = pathlib.Path(request['workload_root'])
+
+    def action(failure: str | None = None) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            'results': dict(ctx.action_results or {}),
+            'logs': list(ctx.action_logs),
+        }
+        if failure is not None:
+            out['failure'] = failure
+        return out
+
+    skip_checks = bool(request.get('skip_consistency_checks'))
     try:
         with (
             # Juju runs every hook in the unit's charm directory.
             _unit_filesystem.working_directory(request['charm_root']),
             _charm_dispatch.secret_ids(request['secret_seed']),
+            _charm_dispatch.consistency_checks_skipped(skip_checks),
         ):
             if mocking is None:
                 state_out = ctx.run(event, state_in)
@@ -116,9 +138,21 @@ def _run(request: dict[str, Any], charm_cache: dict[str, Any] | None = None) -> 
                     allow=_unit_filesystem.framework_paths(ctx, state_in),
                 ):
                     state_out = ctx.run(event, state_in)
+    except ActionFailed as e:
+        state_out = cast('State', e.state)
+        return {'state_out': _state_serde.encode_state(state_out), 'action': action(e.message)}
     except UncaughtCharmError as e:
-        return {'error': _charm_dispatch.charm_traceback(e), 'hook_failed': True}
-    return {'state_out': _state_serde.encode_state(state_out)}
+        response: dict[str, Any] = {
+            'error': _charm_dispatch.charm_traceback(e),
+            'hook_failed': True,
+        }
+        if event.action is not None:
+            response['action'] = action()
+        return response
+    response: dict[str, Any] = {'state_out': _state_serde.encode_state(state_out)}
+    if event.action is not None:
+        response['action'] = action()
+    return response
 
 
 def serve() -> int:

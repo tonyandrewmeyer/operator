@@ -32,11 +32,20 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Generic, Literal, NamedTuple, TypeAlias, cast
 from uuid import UUID, uuid4, uuid5
 
-from . import _charm_dispatch, _charm_mocking, _environment, _state_serde, _unit_filesystem
+from ops._private.harness import ActionFailed
+
+from . import (
+    _actions,
+    _charm_dispatch,
+    _charm_mocking,
+    _environment,
+    _state_serde,
+    _unit_filesystem,
+)
 from . import state as _state_module
 from ._isolation import IsolatedContext, _HookFailedError, _load_charm_spec
 from .context import _DEFAULT_JUJU_VERSION, Context
-from .errors import IsolationError, JujuError, MetadataNotFoundError, UncaughtCharmError
+from .errors import IsolationError, JujuError, MetadataNotFoundError, TaskError, UncaughtCharmError
 from .state import (
     Address,
     BindAddress,
@@ -53,6 +62,7 @@ from .state import (
     Secret,
     State,
     SubordinateRelation,
+    _Action,
     _CharmSpec,
     _Event,
 )
@@ -197,6 +207,72 @@ class Dispatch:
         return self._charm.context(self.unit_id)
 
 
+@dataclasses.dataclass(frozen=True)
+class Task:
+    """The outcome of an action run with :meth:`Juju.run`, as ``juju run`` reports it.
+
+    The fields are the ones Jubilant's ``Task`` has, so a check written
+    against one reads the same against the other.
+    """
+
+    id: str
+    """The action's ID. Juju numbers actions from 1 across the model."""
+
+    status: Literal['completed', 'failed']
+    """``completed``, or ``failed`` if the charm called ``event.fail()`` or raised."""
+
+    results: Mapping[str, Any] = dataclasses.field(default_factory=dict[str, Any])
+    """What the charm passed to ``event.set_results()``.
+
+    Juju keeps these when the action fails, so they're here then too.
+    """
+
+    return_code: int = 0
+    """The charm process's exit code: 1 if the charm raised, otherwise 0.
+
+    ``event.fail()`` doesn't change it: the hook still exits cleanly.
+    """
+
+    stdout: str = ''
+    """Always empty: the charm runs in the test, so what it prints goes to the test's output."""
+
+    stderr: str = ''
+    """The charm's traceback, if it raised."""
+
+    message: str = ''
+    """The message the charm passed to ``event.fail()``, or ``exit status 1`` if it raised.
+
+    A bare ``event.fail()`` gives an empty message, as it does in Juju, because
+    ops passes an empty string.
+    """
+
+    log: Sequence[str] = ()
+    """What the charm passed to ``event.log()``, in order."""
+
+    _dispatch: Dispatch | None = dataclasses.field(default=None, repr=False, compare=False)
+
+    @property
+    def success(self) -> bool:
+        """Whether the action completed and the charm exited cleanly."""
+        return self.status == 'completed' and self.return_code == 0
+
+
+@dataclasses.dataclass
+class _ActionOutcome:
+    """What one action dispatch produced, from either kind of runner."""
+
+    state: State | None
+    """The charm's output, or ``None`` if it raised (Juju commits nothing then)."""
+
+    results: dict[str, Any]
+    logs: list[str]
+    failure: str | None = None
+    """The ``event.fail()`` message, if the charm called it."""
+
+    error: _HookFailedError | None = None
+    """What the charm raised, if it did."""
+
+
 class _CharmForContext:
     """What a :class:`Context` for one of an application's units needs.
 
@@ -289,6 +365,16 @@ class _Runner:
     def run(self, unit_id: int, event: _Event, state: State, secret_seed: str) -> State:
         raise NotImplementedError
 
+    def run_action(
+        self, unit_id: int, event: _Event, state: State, secret_seed: str, *, skip_checks: bool
+    ) -> _ActionOutcome:
+        """Execute an action event, keeping what the action reported.
+
+        ``skip_checks`` skips ``Context``'s consistency checks, for parameters
+        that Juju accepts and the checker doesn't (see :meth:`Juju.run`).
+        """
+        raise NotImplementedError
+
     def close(self) -> None:
         raise NotImplementedError
 
@@ -375,6 +461,26 @@ class _InProcessRunner(_Runner):
                 cause = _charm_dispatch.charm_exception(e)
                 raise _HookFailedError(_charm_dispatch.charm_traceback(e), cause) from cause
 
+    def run_action(
+        self, unit_id: int, event: _Event, state: State, secret_seed: str, *, skip_checks: bool
+    ) -> _ActionOutcome:
+        ctx = self._context(unit_id)
+        try:
+            with _charm_dispatch.consistency_checks_skipped(skip_checks):
+                state_out = self.run(unit_id, event, state, secret_seed)
+        except ActionFailed as e:
+            return _ActionOutcome(
+                cast('State | None', e.state),
+                dict(ctx.action_results or {}),
+                list(ctx.action_logs),
+                failure=e.message,
+            )
+        except _HookFailedError as e:
+            return _ActionOutcome(
+                None, dict(ctx.action_results or {}), list(ctx.action_logs), error=e
+            )
+        return _ActionOutcome(state_out, dict(ctx.action_results or {}), list(ctx.action_logs))
+
     def close(self) -> None:
         self._contexts.clear()
 
@@ -409,6 +515,29 @@ class _IsolatedRunner(_Runner):
         self._ctx.machines = dict(self._machines)
         return self._ctx._run_as(unit_id, event, state, secret_seed=secret_seed)
 
+    def run_action(
+        self, unit_id: int, event: _Event, state: State, secret_seed: str, *, skip_checks: bool
+    ) -> _ActionOutcome:
+        self._ctx.charm_root = self._charm_roots.get(unit_id)
+        self._ctx.filesystem_root = self._unit_roots.get(unit_id)
+        self._ctx.workload_root = self._workload_roots.get(unit_id)
+        self._ctx.machines = dict(self._machines)
+        try:
+            state_out, action = self._ctx._run_action_as(
+                unit_id, event, state, secret_seed=secret_seed, skip_checks=skip_checks
+            )
+        except _HookFailedError as e:
+            action = e.action or {}
+            return _ActionOutcome(
+                None, dict(action.get('results') or {}), list(action.get('logs') or ()), error=e
+            )
+        return _ActionOutcome(
+            state_out,
+            dict(action.get('results') or {}),
+            list(action.get('logs') or ()),
+            failure=action.get('failure'),
+        )
+
     def close(self) -> None:
         self._ctx.close()
 
@@ -428,6 +557,13 @@ class _FreshProcessRunner(_IsolatedRunner):
         hash_seed = int(hashlib.sha256(secret_seed.encode()).hexdigest()[:8], 16) or 1
         self._ctx._child_env['PYTHONHASHSEED'] = str(hash_seed)
         return super().run(unit_id, event, state, secret_seed)
+
+    def run_action(
+        self, unit_id: int, event: _Event, state: State, secret_seed: str, *, skip_checks: bool
+    ) -> _ActionOutcome:
+        hash_seed = int(hashlib.sha256(secret_seed.encode()).hexdigest()[:8], 16) or 1
+        self._ctx._child_env['PYTHONHASHSEED'] = str(hash_seed)
+        return super().run_action(unit_id, event, state, secret_seed, skip_checks=skip_checks)
 
 
 # Public handles
@@ -977,6 +1113,9 @@ class _JujuState:
         # Every dispatch under this Juju, counted from 0; it seeds the IDs of
         # the secrets a dispatch creates.
         self.dispatches = 0
+        # Actions run with Juju.run, numbered from 1 across the model, as
+        # Juju numbers them.
+        self.tasks = 0
         # The secret IDs that each unit, keyed by application name and unit
         # ID, can read because another application granted them.
         self.granted: dict[tuple[str, int], set[str]] = {}
@@ -1632,6 +1771,112 @@ class Juju:
             unit._state = dataclasses.replace(unit._state, config=dict(app._config))
             self._enqueue(app, unit.id, _Event('config_changed'))
 
+    def run(self, unit: Unit, action: str, params: Mapping[str, Any] | None = None) -> Task:
+        """Run an action on a unit, as ``juju run <unit> <action>`` would.
+
+        The parameters are checked against the action's schema first, as Juju
+        checks them: a missing ``required`` parameter, a value of the wrong
+        type, or (where the schema doesn't allow it) an undeclared parameter
+        raises :class:`JujuError`, and the charm doesn't run. On Juju 3, the
+        default, an action that doesn't set ``additionalProperties`` accepts
+        undeclared parameters and passes them to the charm; on Juju 4 it
+        rejects them. Defaults from the schema are filled in for parameters
+        that aren't given.
+
+        The action runs straight away, ahead of anything already queued for
+        the unit, as Juju runs a pending action before the unit's queued
+        hooks, and it runs on a unit in error too. What the charm changes is
+        kept and passed on to the rest of the model, as a hook's changes are,
+        so a write to a relation databag queues ``relation-changed`` on the
+        other side; call :meth:`settle` to dispatch those. ::
+
+            task = juju.run(db.leader, 'create-backup', {'filename': 'nightly'})
+            juju.settle()
+            assert task.results == {'backup-id': '1'}
+
+        An action that fails doesn't put the unit in error, unlike a hook. If
+        the charm calls ``event.fail()``, its changes are kept, as Juju keeps
+        them; if it raises, they are discarded. Either way, this raises
+        :class:`~ops.testing.errors.TaskError`, with the :class:`Task` in its
+        ``task``.
+
+        Args:
+            unit: The unit to run the action on.
+            action: The action's name, as in ``charmcraft.yaml``.
+            params: The action's parameters, as Python values (``juju run``
+                parses ``key=value`` as YAML, so ``count=3`` is the integer 3).
+
+        Returns:
+            The completed :class:`Task`.
+
+        Raises:
+            JujuError: if the unit has been removed, the charm has no such
+                action, or the parameters don't match its schema. The action
+                doesn't run.
+            TaskError: if the action ran and failed.
+        """
+        self._check_open()
+        app = unit.app
+        self._check_deployed(app)
+        if app._units.get(unit.id) is not unit:
+            raise JujuError(f'{unit.name} has been removed.')
+        actions = app._actions or {}
+        if action not in actions:
+            raise JujuError(f'action "{action}" not defined on unit "{unit.name}"')
+        schema = _actions.schema(action, actions[action], app._juju_version)
+        given = dict(params or {})
+        errors = _actions.validate(schema, given)
+        if errors:
+            raise JujuError(f'validation failed: {"; ".join(errors)}')
+        full = _actions.insert_defaults(schema, given)
+        undeclared = any(name not in schema['properties'] for name in full)
+
+        self._state.tasks += 1
+        task_id = str(self._state.tasks)
+        event = _Event(f'{action}_action', action=_Action(action, params=full, id=task_id))
+        state_in = unit._state
+        seed = f'{self.uuid}/{unit.name}/{self._state.dispatches}'
+        self._state.dispatches += 1
+        outcome = app._runner.run_action(unit.id, event, state_in, seed, skip_checks=undeclared)
+
+        if outcome.error is not None:
+            # Juju commits nothing from a process that exited non-zero, and an
+            # action doesn't put the unit in error.
+            dispatch = Dispatch(
+                event,
+                app.name,
+                unit.id,
+                state_in,
+                state_in,
+                outcome.error.traceback,
+                _charm=app._for_context(),
+            )
+            self._state.trace.append(dispatch)
+            task = Task(
+                task_id,
+                'failed',
+                outcome.results,
+                return_code=1,
+                stderr=outcome.error.traceback,
+                message='exit status 1',
+                log=tuple(outcome.logs),
+                _dispatch=dispatch,
+            )
+        else:
+            assert outcome.state is not None
+            dispatch = self._commit(app, unit, event, state_in, outcome.state)
+            task = Task(
+                task_id,
+                'failed' if outcome.failure is not None else 'completed',
+                outcome.results,
+                message=outcome.failure or '',
+                log=tuple(outcome.logs),
+                _dispatch=dispatch,
+            )
+        if not task.success:
+            raise TaskError(task)
+        return task
+
     def integrate(self, app1: App | tuple[App, str], app2: App | tuple[App, str]) -> None:
         """Relate two applications, as ``juju integrate`` would.
 
@@ -2233,18 +2478,25 @@ class Juju:
         except _HookFailedError as e:
             self._fail(app, unit, event, e, state_in)
             return
+        self._commit(app, unit, event, state_in, state_out)
+
+    def _commit(
+        self, app: App, unit: Unit, event: _Event, state_in: State, state_out: State
+    ) -> Dispatch:
+        """Keep what a dispatch produced, record it, and pass it on to the rest of the model."""
         if not unit.is_leader:
             _check_no_app_data_writes(unit, state_in, state_out)
         unit._state = state_out
-        self._state.trace.append(
-            Dispatch(event, app.name, unit.id, state_in, state_out, _charm=app._for_context())
+        dispatch = Dispatch(
+            event, app.name, unit.id, state_in, state_out, _charm=app._for_context()
         )
+        self._state.trace.append(dispatch)
         if event.name.endswith('_relation_broken') and event.relation is not None:
             self._leave_relation(unit, event.relation.id)
             self._state.closing.pop((app.name, unit.id, event.relation.id), None)
         if unit.id in app._dying:
             # A unit that is leaving doesn't publish anything new.
-            return
+            return dispatch
         self._propagate_peers(app, unit)
         self._propagate_relations(app, unit)
         self._propagate_app_secrets(app, unit)
@@ -2258,6 +2510,7 @@ class Juju:
             and (integration := self._state.integrations.get(event.relation.id)) is not None
         ):
             self._enter_scope(app, unit, integration)
+        return dispatch
 
     def _enter_scope(self, app: App, unit: Unit, integration: _Integration) -> None:
         """Put a unit in a relation's scope, once its ``relation-created`` has run.

@@ -125,6 +125,7 @@ This API for testing was previously called 'Scenario'.
 .. autoclass:: ops.testing.StoredState
 .. autoclass:: ops.testing.SubordinateRelation
 .. autoclass:: ops.testing.TCPPort
+.. autoclass:: ops.testing.Task
 .. autoclass:: ops.testing.UDPPort
 .. autoclass:: ops.testing.Unit
 .. autoclass:: ops.testing.UnknownStatus
@@ -141,4 +142,5 @@ This API for testing was previously called 'Scenario'.
 .. autoclass:: ops.testing.errors.ActionMissingFromContextError
 .. autoclass:: ops.testing.errors.NoObserverError
 .. autoclass:: ops.testing.errors.BadOwnerPath
+.. autoclass:: ops.testing.errors.TaskError
 .. autofunction:: ops.testing.layer_from_rockcraft

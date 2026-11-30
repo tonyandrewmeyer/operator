@@ -9,6 +9,7 @@ import contextlib
 import hashlib
 import importlib
 import importlib.util
+import os
 import pathlib
 import sys
 import traceback
@@ -51,6 +52,25 @@ def secret_ids(seed: str | None) -> Generator[None]:
 
     with unittest.mock.patch.object(_state, '_generate_secret_id', generate):
         yield
+
+
+@contextlib.contextmanager
+def consistency_checks_skipped(skip: bool) -> Generator[None]:
+    """Skip ``Context``'s consistency checks for one dispatch, if ``skip``.
+
+    :meth:`Juju.run` validates the parameters itself, against the schema Juju
+    builds. ``Context``'s checker rejects any parameter the action doesn't
+    declare, which Juju 3 accepts unless the action sets
+    ``additionalProperties: false``.
+    """
+    if not skip or os.environ.get('SCENARIO_SKIP_CONSISTENCY_CHECKS'):
+        yield
+        return
+    os.environ['SCENARIO_SKIP_CONSISTENCY_CHECKS'] = '1'
+    try:
+        yield
+    finally:
+        del os.environ['SCENARIO_SKIP_CONSISTENCY_CHECKS']
 
 
 def load_charm_type(charm_source: pathlib.Path, module_name: str = 'charm') -> type[ops.CharmBase]:

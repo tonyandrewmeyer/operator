@@ -36,16 +36,23 @@ class _HookFailedError(IsolationError):
     :class:`~ops.testing.Juju` treats this as a failed hook.
     """
 
-    def __init__(self, traceback: str, cause: BaseException | None = None):
+    def __init__(
+        self,
+        traceback: str,
+        cause: BaseException | None = None,
+        action: Mapping[str, Any] | None = None,
+    ):
         super().__init__(f'Isolated charm run failed:\n{traceback}')
         self.traceback = traceback
         # The exception itself, when the charm ran in this process.
         self.cause = cause
+        # For an action, what it reported before it raised (results and logs).
+        self.action = action
 
 
 def _isolated_error(response: Mapping[str, Any]) -> IsolationError:
     if response.get('hook_failed'):
-        return _HookFailedError(response['error'])
+        return _HookFailedError(response['error'], action=response.get('action'))
     return IsolationError(f'Isolated charm run failed:\n{response["error"]}')
 
 
@@ -147,8 +154,8 @@ def _dispatch_spawn(
     child_env: dict[str, str],
     request: dict[str, Any],
     timeout: float | None,
-) -> State:
-    """Run a single charm event in a fresh subprocess and return the output State.
+) -> dict[str, Any]:
+    """Run a single charm event in a fresh subprocess and return the worker's response.
 
     This is the spawn-per-event debug transport: the request and response cross
     via JSON files in a short-lived temporary directory and the process is torn
@@ -199,7 +206,7 @@ def _dispatch_spawn(
     if 'error' in response:
         raise _isolated_error(response)
 
-    return _state_serde.decode_state(response['state_out'])
+    return response
 
 
 # Persistent worker (default transport)
@@ -364,7 +371,7 @@ class _PersistentWorker:
 
     # Dispatch
 
-    def dispatch(self, request: dict[str, Any]) -> State:
+    def dispatch(self, request: dict[str, Any]) -> dict[str, Any]:
         """Send one event request to the worker and return the output State.
 
         Raises:
@@ -420,7 +427,7 @@ class _PersistentWorker:
                 raise _isolated_error(response)
 
             self._arm_timer()
-            return _state_serde.decode_state(response['state_out'])
+            return response
 
     def close(self) -> None:
         """Shut the worker down cleanly (idempotent)."""
@@ -622,6 +629,31 @@ class IsolatedContext:
         ``secret_seed`` fixes the IDs of any secrets the charm creates.
         """
         request = self._build_request(event, state, unit_id=unit_id, secret_seed=secret_seed)
+        response = self._dispatch(request)
+        return _state_serde.decode_state(response['state_out'])
+
+    def _run_action_as(
+        self,
+        unit_id: int,
+        event: _Event,
+        state: State,
+        *,
+        secret_seed: str | None = None,
+        skip_checks: bool = False,
+    ) -> tuple[State, dict[str, Any]]:
+        """Dispatch an action event as unit ``unit_id``, returning what the action reported too.
+
+        The second item has the action's ``results`` and ``logs``, and its
+        ``failure`` message if the charm called ``event.fail()``. If the charm
+        raised, :class:`_HookFailedError` is raised, with the results and logs
+        in its ``action``.
+        """
+        request = self._build_request(event, state, unit_id=unit_id, secret_seed=secret_seed)
+        request['skip_consistency_checks'] = skip_checks
+        response = self._dispatch(request)
+        return _state_serde.decode_state(response['state_out']), dict(response.get('action') or {})
+
+    def _dispatch(self, request: dict[str, Any]) -> dict[str, Any]:
         if self._spawn_per_event:
             return _dispatch_spawn(self._env, self._child_env, request, self.dispatch_timeout)
         if self._worker is None:

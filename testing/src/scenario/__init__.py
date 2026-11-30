@@ -68,7 +68,7 @@ from __future__ import annotations
 
 from ops._private.harness import ActionFailed  # For backwards compatibility.
 
-from ._deployment import App, CharmSource, CharmSpec, Dispatch, Juju, Unit
+from ._deployment import App, CharmSource, CharmSpec, Dispatch, Juju, Task, Unit
 from .context import CharmEvents, Context, Manager
 from .errors import StateValidationError  # For backwards compatibility.
 from .state import (
@@ -156,6 +156,7 @@ __all__ = [
     'StoredState',
     'SubordinateRelation',
     'TCPPort',
+    'Task',
     'UDPPort',
     'Unit',
     'UnitID',

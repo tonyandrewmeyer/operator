@@ -10,6 +10,11 @@ themselves.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING as _TYPE_CHECKING
+
+if _TYPE_CHECKING:
+    from ._deployment import Task
+
 
 class ContextSetupError(RuntimeError):
     """Raised by Context when setup fails."""
@@ -77,3 +82,16 @@ class JujuError(RuntimeError):
     not match the application's substrate, or a convergence loop that does not
     terminate.
     """
+
+
+class TaskError(RuntimeError):
+    """Raised by :meth:`~ops.testing.Juju.run` when the action failed.
+
+    The action ran: the charm called ``event.fail()``, or raised. The
+    :class:`~ops.testing.Task` is in :attr:`task`, with the failure message,
+    the results the charm set before it failed, and its log.
+    """
+
+    def __init__(self, task: Task):
+        super().__init__(f'task error: {task!r}')
+        self.task = task

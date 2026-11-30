@@ -2471,6 +2471,13 @@ class _Event:
     """If this is a relation event, the relation it refers to."""
     relation_remote_unit_id: int | None = None
     relation_departed_unit_id: int | None = None
+    relation_remote_app_only: bool = False
+    """A ``relation-changed`` for the remote application's databag, with no remote unit.
+
+    Juju runs one when only the application databag changed: the charm sees
+    ``JUJU_REMOTE_UNIT`` unset, so ``event.unit`` is ``None``. Without this, a
+    relation event with no ``relation_remote_unit_id`` is given one.
+    """
 
     secret: Secret | None = None
     """If this is a secret event, the secret it refers to."""

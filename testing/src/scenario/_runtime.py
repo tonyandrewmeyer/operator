@@ -130,8 +130,10 @@ class Runtime(Generic[CharmType]):
             remote_unit_id = event.relation_remote_unit_id
 
             # don't check truthiness because remote_unit_id could be 0
-            if remote_unit_id is None and not event.name.endswith(
-                ('_relation_created', 'relation_broken'),
+            if (
+                remote_unit_id is None
+                and not event.relation_remote_app_only
+                and not event.name.endswith(('_relation_created', 'relation_broken'))
             ):
                 remote_unit_ids = relation._remote_unit_ids
 
@@ -155,6 +157,10 @@ class Runtime(Generic[CharmType]):
                         'Is this a realistic scenario?',
                     )
 
+            if event.relation_remote_app_only:
+                # Juju always sets JUJU_REMOTE_UNIT for a relation hook, empty
+                # when the change was to the remote application's databag.
+                env['JUJU_REMOTE_UNIT'] = ''
             if remote_unit_id is not None:
                 remote_unit = f'{remote_app_name}/{remote_unit_id}'
                 env['JUJU_REMOTE_UNIT'] = remote_unit

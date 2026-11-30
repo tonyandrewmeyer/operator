@@ -795,6 +795,41 @@ def test_leader_app_databag_propagates_to_followers(juju: testing.Juju):
         assert peer_relation(unit).local_app_data['cluster'] == 'formed'
 
 
+_SEEN: list[tuple[str, str | None]] = []
+
+
+class RemoteUnitRecordingCharm(ops.CharmBase):
+    """Records the remote unit of each peer relation-changed; the leader writes on start."""
+
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.on.start, self._on_start)
+        framework.observe(self.on['replicas'].relation_changed, self._on_changed)
+
+    def _on_start(self, _: ops.EventBase):
+        relation = self.model.get_relation('replicas')
+        assert relation is not None
+        if self.unit.is_leader():
+            relation.data[self.app]['cluster'] = 'formed'
+
+    def _on_changed(self, event: ops.RelationChangedEvent):
+        _SEEN.append((self.unit.name, event.unit.name if event.unit is not None else None))
+
+
+def test_peer_app_databag_change_has_no_remote_unit(juju: testing.Juju):
+    # Juju runs an application databag change as its own relation-changed with
+    # JUJU_REMOTE_UNIT empty, so ops gives event.unit None. Every unit gets it,
+    # the leader included: each follows its own application's settings in a
+    # peer relation.
+    _SEEN.clear()
+    juju.deploy(spec(RemoteUnitRecordingCharm, config=None), app='myapp', num_units=2)
+    trace = juju.settle()
+    app_only = [d for d in trace if d.event.relation_remote_app_only]
+    assert sorted(d.unit_name for d in app_only) == ['myapp/0', 'myapp/1']
+    assert all(d.event.relation_remote_unit_id is None for d in app_only)
+    assert ('myapp/0', None) in _SEEN and ('myapp/1', None) in _SEEN
+
+
 def test_settle_raises_when_juju_does_not_converge(juju: testing.Juju):
     juju.deploy(spec(ChattyCharm, config=None), app='myapp', num_units=2)
     with pytest.raises(testing.errors.JujuError, match='Did not converge') as exc_info:

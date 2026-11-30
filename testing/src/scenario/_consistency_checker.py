@@ -621,6 +621,7 @@ def check_relation_consistency(
     if (
         event.name.endswith(('_relation_joined', '_relation_changed', '_relation_departed'))
         and event.relation_remote_unit_id is None
+        and not event.relation_remote_app_only
         and event.relation is not None  # Another check will have complained if it is None.
     ):
         try:

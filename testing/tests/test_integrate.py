@@ -145,6 +145,9 @@ def test_deploy_integrate_settle_runs_relation_created_straight_after_install(
             ('start', None),
             ('db_relation_joined', 0),
             ('db_relation_changed', 0),
+            # The other leader wrote its application databag in relation-joined:
+            # Juju runs that change as its own relation-changed, with no remote unit.
+            ('db_relation_changed', None),
         ]
 
 
@@ -517,6 +520,9 @@ def test_add_unit_joins_the_new_unit_to_related_applications(juju: testing.Juju)
         ('leader_settings_changed', None),
         ('config_changed', None),
         ('start', None),
+        # The requirer's application databag already has data: Juju runs that
+        # change first, with no remote unit, then the joins.
+        ('db_relation_changed', None),
         ('db_relation_joined', 0),
         ('db_relation_changed', 0),
         ('db_relation_joined', 1),
@@ -1154,3 +1160,20 @@ def test_a_template_network_is_what_juju_writes_to_relation_data(juju: testing.J
         'private-address': '192.0.2.7',
         'egress-subnets': '203.0.113.0/24',
     }
+
+
+def test_a_remote_application_databag_change_has_no_remote_unit(juju: testing.Juju):
+    # Juju runs the remote application's databag change as its own
+    # relation-changed, with no remote unit, and a unit databag change as
+    # another, naming the unit.
+    prov = juju.deploy(provider())
+    req = juju.deploy(requirer())
+    juju.integrate(prov, req)
+    trace = juju.settle()
+    changed = [
+        (d.event.relation_remote_unit_id, d.event.relation_remote_app_only)
+        for d in trace
+        if d.unit_name == req.leader.name and d.event.name == 'db_relation_changed'
+    ]
+    assert (None, True) in changed
+    assert (0, False) in changed

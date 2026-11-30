@@ -2522,7 +2522,7 @@ class Juju:
         if unit.id in app._dying:
             # A unit that is leaving doesn't publish anything new.
             return dispatch
-        self._propagate_peers(app, unit)
+        self._propagate_peers(app, unit, state_in)
         self._propagate_relations(app, unit)
         self._propagate_app_secrets(app, unit)
         self._propagate_app_status(app, unit)
@@ -2547,9 +2547,26 @@ class Juju:
         already in scope, and on each of those remote units for the
         entering one. A remote unit that isn't in scope yet does the same
         when it enters.
+
+        If the remote application's databag already has data, the entering
+        unit first gets a ``relation-changed`` for it, with no remote unit:
+        Juju's uniter has no version for that application yet, and runs the
+        application change before any joins.
         """
         self._state.in_scope.add((app.name, unit.id, integration.id))
         remote = integration.remote(app).app
+        view = _relation_by_id(unit._state, integration.id)
+        if isinstance(view, Relation) and view.remote_app_data:
+            self._enqueue(
+                app,
+                unit.id,
+                _Event(
+                    f'{view.endpoint}_relation_changed',
+                    relation=view,
+                    relation_remote_app_only=True,
+                ),
+                rebind=_Rebind('relation', integration.id),
+            )
         for other in remote._live_units:
             if (remote.name, other.id, integration.id) not in self._state.in_scope:
                 continue
@@ -2560,10 +2577,25 @@ class Juju:
         """Put a unit in its peer relation's scope, once its ``relation-created`` has run.
 
         The same rule as :meth:`_enter_scope`: the entering unit sees each
-        peer already in scope join, and each of them sees it join.
+        peer already in scope join, and each of them sees it join, after a
+        ``relation-changed`` for the application databag if the leader has
+        already written it. (The leader's own write already queued that for
+        the leader, in :meth:`_propagate_peers`.)
         """
         relation_id = app._peer_ids[endpoint]
         self._state.in_scope.add((app.name, unit.id, relation_id))
+        view = _peer_relation(unit._state, endpoint)
+        if view is not None and view.local_app_data and not unit.is_leader:
+            self._enqueue(
+                app,
+                unit.id,
+                _Event(
+                    f'{endpoint}_relation_changed',
+                    relation=view,
+                    relation_remote_app_only=True,
+                ),
+                rebind=_Rebind('relation', relation_id),
+            )
         for peer in app._live_units:
             if peer is unit or (app.name, peer.id, relation_id) not in self._state.in_scope:
                 continue
@@ -2748,59 +2780,87 @@ class Juju:
                 )
         self._update_planned_units(app)
 
-    def _propagate_peers(self, app: App, source: Unit) -> None:
+    def _propagate_peers(self, app: App, source: Unit, state_in: State | None = None) -> None:
         """Publish a unit's peer databag writes to the rest of the application.
 
         A peer relation is one relation with one set of databags, but each
         unit holds its own view of it. After a unit runs, whatever it wrote to
         its own unit databag has to appear in the view of every unit that has
-        seen it join (and, as leader, what it wrote to the application databag
-        in every unit's view), and any unit whose view actually
-        changed sees ``relation-changed``, which is what makes a multi-unit
+        seen it join, and, as leader, what it wrote to the application
+        databag in every unit's view. That is what makes a multi-unit
         application converge rather than just run its events once.
+
+        The two are separate hooks in Juju, as its uniter tracks a version for
+        each unit's settings and for the application's: a unit databag change
+        is a ``relation-changed`` naming the unit that wrote it, and an
+        application databag change is one with no remote unit, so
+        ``event.unit`` is ``None``. When both changed, the application's
+        comes first. Every unit follows its own application's settings in a
+        peer relation, so the leader gets the application one too, for its
+        own write: ``state_in`` is what the source unit had before the
+        dispatch, to tell whether it changed the application databag.
         """
         for endpoint in app._peer_endpoints:
             source_relation = _peer_relation(source._state, endpoint)
             if source_relation is None:
                 continue
             for peer in app._live_units:
-                if peer is source:
-                    continue
                 relation = _peer_relation(peer._state, endpoint)
                 if relation is None:
                     continue
                 peers_data = dict(relation.peers_data)
-                changed = False
-                if (
-                    source.id in peers_data
+                unit_changed = (
+                    peer is not source
+                    and source.id in peers_data
                     and peers_data[source.id] != source_relation.local_unit_data
-                ):
+                )
+                if unit_changed:
                     peers_data[source.id] = dict(source_relation.local_unit_data)
-                    changed = True
                 app_data: RawDataBagContents = relation.local_app_data
-                if source.is_leader and app_data != source_relation.local_app_data:
+                if peer is not source:
+                    app_changed = source.is_leader and app_data != source_relation.local_app_data
+                else:
+                    before = _peer_relation(state_in, endpoint) if state_in is not None else None
+                    app_changed = (
+                        source.is_leader
+                        and before is not None
+                        and before.local_app_data != source_relation.local_app_data
+                    )
+                if peer is not source and app_changed:
                     app_data = dict(source_relation.local_app_data)
-                    changed = True
-                if not changed:
+                if not (unit_changed or app_changed):
                     continue
-                peer._state = _with_relation(
-                    peer._state,
-                    dataclasses.replace(
-                        relation,
-                        peers_data=peers_data,
-                        local_app_data=app_data,
-                    ),
-                )
-                self._enqueue(
-                    app,
-                    peer.id,
-                    _Event(
-                        f'{endpoint}_relation_changed',
-                        relation=relation,
-                        relation_remote_unit_id=source.id if source.id in peers_data else None,
-                    ),
-                    rebind=_Rebind('relation', relation.id),
-                )
+                if peer is not source:
+                    peer._state = _with_relation(
+                        peer._state,
+                        dataclasses.replace(
+                            relation,
+                            peers_data=peers_data,
+                            local_app_data=app_data,
+                        ),
+                    )
+                if app_changed:
+                    self._enqueue(
+                        app,
+                        peer.id,
+                        _Event(
+                            f'{endpoint}_relation_changed',
+                            relation=relation,
+                            relation_remote_app_only=True,
+                        ),
+                        rebind=_Rebind('relation', relation.id),
+                    )
+                if unit_changed:
+                    self._enqueue(
+                        app,
+                        peer.id,
+                        _Event(
+                            f'{endpoint}_relation_changed',
+                            relation=relation,
+                            relation_remote_unit_id=source.id,
+                        ),
+                        rebind=_Rebind('relation', relation.id),
+                    )
 
     def _propagate_relations(self, app: App, source: Unit) -> None:
         """Carry a unit's relation databag writes to the other side of each relation.
@@ -2836,34 +2896,43 @@ class Juju:
                 if not isinstance(view, Relation):
                     continue
                 changes: dict[str, Any] = {}
-                about: int | None = None
                 units_data = view.remote_units_data
-                if source.id in units_data and units_data[source.id] != relation.local_unit_data:
+                unit_changed = (
+                    source.id in units_data and units_data[source.id] != relation.local_unit_data
+                )
+                if unit_changed:
                     changes['remote_units_data'] = {
                         **units_data,
                         source.id: dict(relation.local_unit_data),
                     }
-                    about = source.id
-                if source.is_leader and view.remote_app_data != relation.local_app_data:
+                app_changed = source.is_leader and view.remote_app_data != relation.local_app_data
+                if app_changed:
                     changes['remote_app_data'] = dict(relation.local_app_data)
-                    if about is None and units_data:
-                        # Juju fires relation-changed for an application
-                        # databag change with no remote unit, which a
-                        # Scenario event can't express. It names the writer
-                        # if this unit has seen it join, or else the
-                        # lowest-numbered unit it has seen.
-                        about = source.id if source.id in units_data else min(units_data)
                 if not changes:
                     continue
                 other._state = _with_relation(other._state, dataclasses.replace(view, **changes))
-                if about is not None:
+                # Separate hooks in Juju, the application's first: one with no
+                # remote unit for the application databag, and one naming the
+                # unit for its own databag (see _propagate_peers).
+                if app_changed:
                     self._enqueue(
                         remote,
                         other.id,
                         _Event(
                             f'{view.endpoint}_relation_changed',
                             relation=view,
-                            relation_remote_unit_id=about,
+                            relation_remote_app_only=True,
+                        ),
+                        rebind=_Rebind('relation', integration.id),
+                    )
+                if unit_changed:
+                    self._enqueue(
+                        remote,
+                        other.id,
+                        _Event(
+                            f'{view.endpoint}_relation_changed',
+                            relation=view,
+                            relation_remote_unit_id=source.id,
                         ),
                         rebind=_Rebind('relation', integration.id),
                     )

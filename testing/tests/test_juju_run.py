@@ -126,11 +126,12 @@ def test_run_fills_in_defaults_as_juju_does(juju: testing.Juju):
     assert task.results == {'count': '1'}
 
 
-def test_task_ids_count_up_across_the_model(juju: testing.Juju):
+def test_task_ids_follow_juju_s_shared_sequence(juju: testing.Juju):
     app = deploy(juju)
     first = juju.run(app.leader, 'bump')
     second = juju.run(app.units[1], 'echo', {'text': 'hi'})
-    assert (first.id, second.id) == ('1', '2')
+    # Operations and tasks share Juju's sequence: operation 1, task 2, operation 3, task 4.
+    assert (first.id, second.id) == ('2', '4')
 
 
 def test_action_changes_reach_the_rest_of_the_model_on_settle(juju: testing.Juju):

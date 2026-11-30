@@ -216,7 +216,12 @@ class Task:
     """
 
     id: str
-    """The action's ID. Juju numbers actions from 1 across the model."""
+    """The action's ID.
+
+    Juju takes operation and task IDs from one sequence, and ``juju run`` makes
+    an operation for each action, so the first action in a model is task 2,
+    the next is task 4, and so on.
+    """
 
     status: Literal['completed', 'failed']
     """``completed``, or ``failed`` if the charm called ``event.fail()`` or raised."""
@@ -1115,8 +1120,8 @@ class _JujuState:
         # Every dispatch under this Juju, counted from 0; it seeds the IDs of
         # the secrets a dispatch creates.
         self.dispatches = 0
-        # Actions run with Juju.run, numbered from 1 across the model, as
-        # Juju numbers them.
+        # The last ID taken from the model's task sequence, which Juju's
+        # operations and actions share.
         self.tasks = 0
         # The secret IDs that each unit, keyed by application name and unit
         # ID, can read because another application granted them.
@@ -1833,7 +1838,9 @@ class Juju:
         full = _actions.insert_defaults(schema, given)
         undeclared = any(name not in schema['properties'] for name in full)
 
-        self._state.tasks += 1
+        # Juju numbers operations and tasks from one sequence, and juju run
+        # makes the operation first: the first action is task 2.
+        self._state.tasks += 2
         task_id = str(self._state.tasks)
         event = _Event(f'{action}_action', action=_Action(action, params=full, id=task_id))
         state_in = unit._state

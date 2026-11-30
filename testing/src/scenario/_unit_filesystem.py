@@ -800,6 +800,30 @@ def make_workload_root(
     return root
 
 
+def replace_charm(
+    charm_dir: pathlib.Path, old_source: pathlib.Path | None, new_source: pathlib.Path | None
+) -> None:
+    """Swap the charm in a unit's charm directory, as ``juju refresh`` does.
+
+    The old charm's files are removed, and the new charm's copied in. Anything
+    else in the directory, such as a file the charm wrote there, stays.
+    """
+    if old_source is not None:
+        old_root = old_source.resolve()
+        for path in sorted(old_root.rglob('*'), reverse=True):
+            if _ignored(str(path.parent), [path.name]):
+                continue
+            target = charm_dir / path.relative_to(old_root)
+            if target.is_file() or target.is_symlink():
+                target.unlink()
+            elif target.is_dir() and not any(target.iterdir()):
+                target.rmdir()
+    if new_source is not None:
+        shutil.copytree(
+            new_source.resolve(), charm_dir, symlinks=True, ignore=_ignored, dirs_exist_ok=True
+        )
+
+
 def make_unit_root(
     parent: pathlib.Path,
     app_name: str,

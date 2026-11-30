@@ -755,6 +755,9 @@ class App:
         self._meta = dict(meta)
         self._metadata, self._config_schema, self._actions = _split_meta(meta)
         self._config = _merged_config(self._config_schema, config)
+        # The values the deployer set, as opposed to defaults: a refresh keeps
+        # these and takes the new charm's defaults for everything else.
+        self._config_set: dict[str, Any] = dict(config or {})
         self._state_template = state_template if state_template is not None else State()
         self._trust = trust
         self._mocked = dict(mocked) if mocked is not None else {}
@@ -1791,8 +1794,78 @@ class Juju:
         self._check_open()
         self._check_deployed(app)
         app._config.update(config)
+        app._config_set.update(config)
         for unit in app.units:
             unit._state = dataclasses.replace(unit._state, config=dict(app._config))
+            self._enqueue(app, unit.id, _Event('config_changed'))
+
+    def refresh(self, app: App, charm: CharmSource) -> None:
+        """Replace an application's charm, as ``juju refresh --path`` would.
+
+        Each unit keeps its :class:`State`, stored state included, so the new
+        charm's ``upgrade-charm`` handler sees what the old charm left behind.
+        Each unit's copy of the charm is replaced as Juju replaces it: the old
+        charm's files are removed and the new charm's copied in, and anything
+        else the charm wrote into its directory stays. Config values the
+        deployer set are kept for the options the new charm still has; every
+        other option takes the new charm's default.
+
+        Every unit then gets ``upgrade-charm``, and ``config-changed`` after
+        it, as Juju 3.6's uniter queues them. A unit in error gets neither,
+        as Juju waits for the error to be resolved.
+
+        The new charm runs where the old one did: in the test process, or in
+        a worker with the same interpreter. A change to the charm's peer
+        relations or containers isn't supported.
+
+        Args:
+            app: The application to refresh.
+            charm: The new charm, in any form :meth:`deploy` takes.
+
+        Raises:
+            JujuError: if the new charm's peer relations or containers differ
+                from the old one's.
+        """
+        self._check_open()
+        self._check_deployed(app)
+        meta = _resolve_meta(charm, app.name)
+        metadata, config_schema, actions = _split_meta(meta)
+        if tuple(metadata.get('peers') or {}) != app._peer_endpoints:
+            raise JujuError(
+                f'Refreshing {app.name} to a charm with different peer relations is not supported.'
+            )
+        if tuple(metadata.get('containers') or {}) != app._container_names:
+            raise JujuError(
+                f'Refreshing {app.name} to a charm with different containers is not supported.'
+            )
+        in_worker = isinstance(app._runner, _IsolatedRunner)
+        old_source = app._charm_source
+        app._runner.close()
+        if app._fresh_runner is not None:
+            app._fresh_runner.close()
+        app._charm = charm
+        app._charm_source = pathlib.Path(charm) if isinstance(charm, (str, pathlib.Path)) else None
+        if in_worker and app._charm_source is None:
+            raise JujuError(f'{app.name} runs in a worker, so its new charm must be on disk.')
+        app._meta = dict(meta)
+        app._metadata, app._config_schema, app._actions = metadata, config_schema, actions
+        options = cast('Mapping[str, Any]', (config_schema or {}).get('options') or {})
+        app._config_set = {k: v for k, v in app._config_set.items() if k in options}
+        app._config = _merged_config(config_schema, app._config_set)
+        app._fresh_runner = None
+        app._charm_type = None
+        app._context_source = None
+        for charm_dir in list(app._charm_roots.values()):
+            _unit_filesystem.replace_charm(charm_dir, old_source, app._charm_source)
+        if in_worker:
+            app._run_in_worker(*app._worker_args)
+        else:
+            app._run_in_process()
+        for unit in app._live_units:
+            unit._state = dataclasses.replace(unit._state, config=dict(app._config))
+            if (app.name, unit.id) in self._state.failed:
+                continue
+            self._enqueue(app, unit.id, _Event('upgrade_charm'))
             self._enqueue(app, unit.id, _Event('config_changed'))
 
     def run(self, unit: Unit, action: str, params: Mapping[str, Any] | None = None) -> Task:

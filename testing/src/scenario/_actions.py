@@ -69,6 +69,26 @@ def insert_defaults(schema: Mapping[str, Any], params: Mapping[str, Any]) -> dic
     return out
 
 
+def results_as_juju_returns(results: Mapping[str, Any]) -> dict[str, Any]:
+    """The results the charm set, as Juju gives them back to ``juju run``.
+
+    ops passes them to ``action-set`` as ``key=value`` arguments, with nested
+    dicts flattened to dotted keys, so Juju stores every value as a string,
+    and nests the dotted keys again when it reports them:
+    ``{'a': {'b': 1}}`` comes back as ``{'a': {'b': '1'}}``.
+    """
+    from ops.hookcmds._action import format_result_dict  # private: how ops runs action-set
+
+    out: dict[str, Any] = {}
+    for key, value in format_result_dict(dict(results)).items():
+        *parents, leaf = key.split('.')
+        node = out
+        for parent in parents:
+            node = node.setdefault(parent, {})
+        node[leaf] = str(value)
+    return out
+
+
 def _mapping(value: Any) -> Mapping[str, Any] | None:
     """``value`` as a mapping with string keys, or ``None`` if it isn't a mapping."""
     return cast('Mapping[str, Any]', value) if isinstance(value, Mapping) else None

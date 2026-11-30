@@ -114,7 +114,7 @@ def test_run_returns_the_results_and_log(juju: testing.Juju):
     task = juju.run(app.leader, 'bump', {'by': 2})
     assert task.status == 'completed'
     assert task.success
-    assert task.results == {'count': 2}
+    assert task.results == {'count': '2'}
     assert list(task.log) == ['bumped by 2']
     assert task.return_code == 0
     assert task.message == ''
@@ -123,7 +123,7 @@ def test_run_returns_the_results_and_log(juju: testing.Juju):
 def test_run_fills_in_defaults_as_juju_does(juju: testing.Juju):
     app = deploy(juju)
     task = juju.run(app.leader, 'bump')
-    assert task.results == {'count': 1}
+    assert task.results == {'count': '1'}
 
 
 def test_task_ids_count_up_across_the_model(juju: testing.Juju):
@@ -363,6 +363,17 @@ def test_schema_is_built_as_juju_builds_it():
     assert overridden['additionalProperties'] is True
 
 
+def test_results_come_back_as_juju_stores_them():
+    # action-set takes key=value, so every value is a string, and the dotted
+    # keys ops flattens nested dicts into come back nested.
+    results = {'count': 2, 'ok': True, 'nested': {'a': 1, 'b': {'c': 'x'}}}
+    assert _actions.results_as_juju_returns(results) == {
+        'count': '2',
+        'ok': 'True',
+        'nested': {'a': '1', 'b': {'c': 'x'}},
+    }
+
+
 def test_defaults_fill_nested_objects():
     schema = {
         'properties': {
@@ -443,7 +454,7 @@ def test_worker_charm_action_results_cross_the_process_boundary(worker_charm: pa
         app = juju._deploy(worker_charm, python_executable=sys.executable)
         juju.settle()
         task = juju.run(app.leader, 'bump', {'by': 4})
-        assert task.results == {'by': 4}
+        assert task.results == {'by': '4'}
         assert list(task.log) == ['bumping']
         assert app.leader.state.unit_status == testing.ActiveStatus('bumped by 4')
 

@@ -222,9 +222,11 @@ class Task:
     """``completed``, or ``failed`` if the charm called ``event.fail()`` or raised."""
 
     results: Mapping[str, Any] = dataclasses.field(default_factory=dict[str, Any])
-    """What the charm passed to ``event.set_results()``.
+    """What the charm passed to ``event.set_results()``, as Juju returns it.
 
-    Juju keeps these when the action fails, so they're here then too.
+    That is, every value as a string (``action-set`` takes ``key=value``
+    arguments), with nested dicts kept as nested dicts. Juju keeps these when
+    the action fails, so they're here then too.
     """
 
     return_code: int = 0
@@ -1855,7 +1857,7 @@ class Juju:
             task = Task(
                 task_id,
                 'failed',
-                outcome.results,
+                _actions.results_as_juju_returns(outcome.results),
                 return_code=1,
                 stderr=outcome.error.traceback,
                 message='exit status 1',
@@ -1868,7 +1870,7 @@ class Juju:
             task = Task(
                 task_id,
                 'failed' if outcome.failure is not None else 'completed',
-                outcome.results,
+                _actions.results_as_juju_returns(outcome.results),
                 message=outcome.failure or '',
                 log=tuple(outcome.logs),
                 _dispatch=dispatch,

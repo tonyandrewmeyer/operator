@@ -1088,6 +1088,46 @@ def test_updating_a_user_secret_notifies_its_readers(juju: testing.Juju):
     assert [u.state.unit_status for u in reader.units] == [testing.ActiveStatus('two')] * 2
 
 
+class SecretErrorRecorder(ops.CharmBase):
+    """Reports which exception reading the configured secret raises."""
+
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.on.config_changed, self._on_config_changed)
+
+    def _on_config_changed(self, _: ops.EventBase):
+        try:
+            self.model.get_secret(id=str(self.config['secret'])).get_content()
+        except ops.SecretNotFoundError:
+            self.unit.status = ops.BlockedStatus('not found')
+        except ops.ModelError as e:
+            self.unit.status = ops.BlockedStatus(f'model error: {str(e).strip()}')
+        else:
+            self.unit.status = ops.ActiveStatus('read')
+
+
+def test_an_ungranted_user_secret_is_permission_denied_not_not_found(juju: testing.Juju):
+    # Juju answers "permission denied" for a secret that exists but isn't granted,
+    # which ops raises as ModelError; only a secret that doesn't exist is
+    # SecretNotFoundError.
+    reader = juju.deploy(testing.CharmSpec(SecretErrorRecorder, meta=READER_META))
+    uri = juju.add_secret('db-password', {'password': 'one'})
+    juju.config(reader, {'secret': uri})
+    juju.settle()
+    assert reader.leader.state.unit_status == testing.BlockedStatus(
+        'model error: ERROR permission denied'
+    )
+
+    juju.config(reader, {'secret': 'secret:d0000000000000000000'})
+    juju.settle()
+    assert reader.leader.state.unit_status == testing.BlockedStatus('not found')
+
+    juju.grant_secret(uri, reader)
+    juju.config(reader, {'secret': uri})
+    juju.settle()
+    assert reader.leader.state.unit_status == testing.ActiveStatus('read')
+
+
 def test_removing_a_user_secret_takes_it_from_every_unit(juju: testing.Juju):
     reader = juju.deploy(testing.CharmSpec(UserSecretReader, meta=READER_META))
     uri = juju.add_secret('db-password', {'password': 'one'})

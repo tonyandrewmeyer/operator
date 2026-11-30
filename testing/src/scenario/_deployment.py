@@ -39,6 +39,7 @@ from . import (
     _charm_dispatch,
     _charm_mocking,
     _environment,
+    _secret_access,
     _state_serde,
     _unit_filesystem,
 )
@@ -1862,7 +1863,10 @@ class Juju:
         state_in = unit._state
         seed = f'{self.uuid}/{unit.name}/{self._state.dispatches}'
         self._state.dispatches += 1
-        outcome = app._runner.run_action(unit.id, event, state_in, seed, skip_checks=undeclared)
+        with _secret_access.unreadable(self._unreadable_secrets(app)):
+            outcome = app._runner.run_action(
+                unit.id, event, state_in, seed, skip_checks=undeclared
+            )
 
         if outcome.error is not None:
             # Juju commits nothing from a process that exited non-zero, and an
@@ -2499,11 +2503,21 @@ class Juju:
         self._state.dispatches += 1
         runner = app._fresh_process_runner() if fresh_process else app._runner
         try:
-            state_out = runner.run(unit.id, event, state_in, seed)
+            with _secret_access.unreadable(self._unreadable_secrets(app)):
+                state_out = runner.run(unit.id, event, state_in, seed)
         except _HookFailedError as e:
             self._fail(app, unit, event, e, state_in)
             return
         self._commit(app, unit, event, state_in, state_out)
+
+    def _unreadable_secrets(self, app: App) -> list[str]:
+        """The user secrets that exist but haven't been granted to ``app``.
+
+        Its units get "permission denied" reading one of these, where a
+        secret that doesn't exist at all is "not found" (see
+        :mod:`._secret_access`).
+        """
+        return [s.id for s in self._state.user_secrets.values() if app.name not in s.grants]
 
     def _commit(
         self, app: App, unit: Unit, event: _Event, state_in: State, state_out: State

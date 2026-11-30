@@ -24,7 +24,7 @@ import threading
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from . import _state_serde, _worker_protocol
+from . import _secret_access, _state_serde, _worker_protocol
 from .context import _DEFAULT_JUJU_VERSION, CharmEvents
 from .errors import IsolationError, MetadataNotFoundError
 from .state import State, _CharmSpec, _Event
@@ -576,6 +576,7 @@ class IsolatedContext:
             'app_trusted': self.app_trusted,
             'charm_root': None if self.charm_root is None else str(self.charm_root),
             'machines': dict(self.machines),
+            'unreadable_secrets': _secret_access.current(),
             'mocking': self._mocking,
             'filesystem_root': None if self.filesystem_root is None else str(self.filesystem_root),
             'workload_root': None if self.workload_root is None else str(self.workload_root),

@@ -53,6 +53,7 @@ def _run(request: dict[str, Any], charm_cache: dict[str, Any] | None = None) -> 
         State,
         _charm_dispatch,
         _charm_mocking,
+        _secret_access,
         _state_serde,
         _unit_filesystem,
     )
@@ -122,6 +123,7 @@ def _run(request: dict[str, Any], charm_cache: dict[str, Any] | None = None) -> 
             _unit_filesystem.working_directory(request['charm_root']),
             _charm_dispatch.secret_ids(request['secret_seed']),
             _charm_dispatch.consistency_checks_skipped(skip_checks),
+            _secret_access.unreadable(request.get('unreadable_secrets') or ()),
         ):
             if mocking is None:
                 state_out = ctx.run(event, state_in)

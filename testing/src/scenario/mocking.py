@@ -48,6 +48,7 @@ from ops.model import (
 )
 from ops.pebble import Client, ExecError
 
+from . import _secret_access
 from .errors import ActionMissingFromContextError
 from .logger import logger as scenario_logger
 from .state import (
@@ -232,6 +233,10 @@ class _MockModelBackend(_ModelBackend):  # type: ignore
                 == canonicalize_id(id, model_uuid=self._state.model.uuid)
             ]
             if not secrets:
+                if _secret_access.is_unreadable(id):
+                    # As Juju answers a secret that exists but isn't granted, and
+                    # ops raises for anything but "not found".
+                    raise ModelError('ERROR permission denied\n')
                 raise SecretNotFoundError(id)
             return secrets[0]
 

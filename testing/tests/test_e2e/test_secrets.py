@@ -466,6 +466,20 @@ def test_update_metadata():
     assert secret_out.expire == exp
 
 
+def test_set_info_label_then_read():
+    ctx = Context(Charm, meta={'name': 'local'})
+    secret = Secret({'a': 'b'}, owner='unit', label='old-label')
+    with ctx(ctx.on.update_status(), State(secrets={secret})) as mgr:
+        secret_obj = mgr.charm.model.get_secret(label='old-label')
+        secret_obj.set_info(label='new-label')
+        assert secret_obj.label == 'new-label'
+        secret_obj.peek_content()
+        secret_obj.get_content(refresh=True)
+        output = mgr.run()
+
+    assert output.get_secret(id=secret.id).label == 'new-label'
+
+
 @pytest.mark.parametrize('leader', (True, False))
 def test_grant_after_add(leader: bool):
     class GrantingCharm(ops.CharmBase):

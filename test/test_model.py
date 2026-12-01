@@ -5127,6 +5127,30 @@ class TestSecretClass:
         assert re.fullmatch(r'foo#file=.*/0', calls[1][-1])
         assert re.fullmatch(r'foo#file=.*/0', calls[4][-1])
 
+    def test_set_info_label_updates_label(self, model: ops.Model, fake_script: FakeScript):
+        fake_script.write('secret-set', """exit 0""")
+        fake_script.write('secret-get', """echo '{"foo": "bar"}'""")
+
+        secret = self.make_secret(model, id='x', label='old-label')
+        secret.set_info(label='new-label')
+        assert secret.label == 'new-label'
+        secret.peek_content()
+        secret.get_content(refresh=True)
+
+        secret_uri = f'secret://{model._backend.model_uuid}/x'
+        assert fake_script.calls(clear=True) == [
+            ['secret-set', '--label', 'new-label', secret_uri],
+            ['secret-get', '--format=json', secret_uri, '--label', 'new-label', '--peek'],
+            ['secret-get', '--format=json', secret_uri, '--label', 'new-label', '--refresh'],
+        ]
+
+    def test_set_info_without_label_keeps_label(self, model: ops.Model, fake_script: FakeScript):
+        fake_script.write('secret-set', """exit 0""")
+
+        secret = self.make_secret(model, id='x', label='lbl')
+        secret.set_info(description='desc')
+        assert secret.label == 'lbl'
+
     def test_set_info_then_content(self, model: ops.Model, fake_script: FakeScript):
         fake_script.write('secret-set', """exit 0""")
 

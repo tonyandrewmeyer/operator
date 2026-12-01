@@ -1584,7 +1584,7 @@ class Secret:
         into error state on completion of the current Juju hook.
 
         Args:
-            label: New label to apply.
+            label: New label to apply. This also updates :attr:`label`.
             description: New description to apply.
             expire: New expiration time (or timedelta from now) to apply.
             rotate: New rotation policy to apply. The new policy will take
@@ -1601,6 +1601,11 @@ class Secret:
             expire=_calculate_expiry(expire),
             rotate=rotate,
         )
+        if label is not None:
+            # Later secret-get calls on this object pass the label along with
+            # the ID, and Juju sets the label to whatever is passed, so without
+            # this a re-read in the same hook would undo the relabel.
+            self._label = label
 
     def grant(self, relation: Relation, *, unit: Unit | None = None) -> None:
         """Grant read access to this secret.

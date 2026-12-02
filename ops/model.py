@@ -950,7 +950,10 @@ class RelationMapping(Mapping[str, list['Relation']]):
         is_peer = relation_name in self._peers
         relation_list: list[Relation] | None = self._data[relation_name]
         if not isinstance(relation_list, list):
-            relation_list = self._data[relation_name] = []
+            # Build the list before caching it, so that if a hook tool fails part
+            # way through, the next access tries again rather than getting an
+            # empty or partial list.
+            relation_list = []
             for rid in self._backend.relation_ids(relation_name):
                 if rid == self._broken_relation_id:
                     continue
@@ -964,6 +967,7 @@ class RelationMapping(Mapping[str, list['Relation']]):
                     _remote_unit=self._remote_unit,
                 )
                 relation_list.append(relation)
+            self._data[relation_name] = relation_list
         return relation_list
 
     def _invalidate(self, relation_name: str) -> None:
@@ -2526,10 +2530,13 @@ class StorageMapping(Mapping[str, list['Storage']]):
             raise KeyError(f'Storage {storage_name!r} not found. Did you mean {meant}?')
         storage_list = self._storage_map[storage_name]
         if storage_list is None:
-            storage_list = self._storage_map[storage_name] = []
-            for storage_index in self._backend.storage_list(storage_name):
-                storage = Storage(storage_name, storage_index, self._backend)
-                storage_list.append(storage)
+            # Only cache the list once storage-list has succeeded, so a failure
+            # isn't remembered as "no storage".
+            storage_list = [
+                Storage(storage_name, storage_index, self._backend)
+                for storage_index in self._backend.storage_list(storage_name)
+            ]
+            self._storage_map[storage_name] = storage_list
         return storage_list
 
     def request(self, storage_name: str, count: int = 1) -> None:

@@ -1364,6 +1364,100 @@ class TestModel:
     ):
         assert expected == harness._get_backend_calls(reset=reset)
 
+    def test_relations_not_cached_when_relation_ids_fails(
+        self, fake_script: FakeScript, fake_juju_version: None, tmp_path: pathlib.Path
+    ):
+        # The first relation-ids call fails, and later ones succeed.
+        marker = tmp_path / 'relation-ids-failed'
+        fake_script.write(
+            'relation-ids',
+            f"""
+            if [ ! -e {marker} ]; then
+                touch {marker}
+                echo 'ERROR connection refused' >&2
+                exit 1
+            fi
+            echo '["db:1"]'
+            """,
+        )
+        fake_script.write('relation-list', """echo '["remoteapp1/0"]'""")
+        meta = ops.CharmMeta.from_yaml("""
+            name: myapp
+            requires:
+                db:
+                    interface: pgsql
+        """)
+        model = ops.Model(meta, _ModelBackend('myapp/0'))
+
+        with pytest.raises(ops.ModelError):
+            model.relations['db']
+        relations = model.relations['db']
+        assert [r.id for r in relations] == [1]
+        assert fake_script.calls() == [
+            ['relation-ids', 'db', '--format=json'],
+            ['relation-ids', 'db', '--format=json'],
+            ['relation-list', '--format=json', '-r', 'db:1'],
+        ]
+
+    def test_relations_not_partially_cached_when_relation_list_fails(
+        self, fake_script: FakeScript, fake_juju_version: None, tmp_path: pathlib.Path
+    ):
+        # The first relation-list call for the second relation fails.
+        marker = tmp_path / 'relation-list-failed'
+        fake_script.write('relation-ids', """echo '["db:1", "db:2"]'""")
+        fake_script.write(
+            'relation-list',
+            f"""
+            if [ "$3" = db:2 ] && [ ! -e {marker} ]; then
+                touch {marker}
+                echo 'ERROR connection refused' >&2
+                exit 1
+            fi
+            echo '["remoteapp1/0"]'
+            """,
+        )
+        meta = ops.CharmMeta.from_yaml("""
+            name: myapp
+            requires:
+                db:
+                    interface: pgsql
+        """)
+        model = ops.Model(meta, _ModelBackend('myapp/0'))
+
+        with pytest.raises(ops.ModelError):
+            model.relations['db']
+        relations = model.relations['db']
+        assert [r.id for r in relations] == [1, 2]
+
+    def test_storages_not_cached_when_storage_list_fails(
+        self, fake_script: FakeScript, fake_juju_version: None, tmp_path: pathlib.Path
+    ):
+        # The first storage-list call fails, and later ones succeed.
+        marker = tmp_path / 'storage-list-failed'
+        fake_script.write(
+            'storage-list',
+            f"""
+            if [ ! -e {marker} ]; then
+                touch {marker}
+                echo 'ERROR connection refused' >&2
+                exit 1
+            fi
+            echo '["disks/0"]'
+            """,
+        )
+        meta = ops.CharmMeta()
+        meta.storages = {'disks': ops.StorageMeta('disks', {'type': 'filesystem'})}
+        model = ops.Model(meta, _ModelBackend('myapp/0'))
+
+        with pytest.raises(ops.ModelError):
+            model.storages['disks']
+        storages = model.storages['disks']
+        assert [s.index for s in storages] == [0]
+        assert fake_script.calls() == [
+            ['storage-list', '--format=json', 'disks'],
+            ['storage-list', '--format=json', 'disks'],
+        ]
+
     def test_run_error(self, fake_script: FakeScript, fake_juju_version: None):
         model = ops.Model(ops.CharmMeta(), _ModelBackend('myapp/0'))
         fake_script.write('status-get', """echo 'ERROR cannot get status' >&2; exit 1""")

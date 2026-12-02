@@ -42,7 +42,7 @@ type Options struct {
 	Measure *bool `json:"measure,omitempty"`
 	// CapFactor: when the real limit is hit, search up to CapFactor x limit.
 	CapFactor int64 `json:"cap_factor,omitempty"`
-	// SkipCharmChecks skips Juju's add-charm checks (assumes: [unitless],
+	// SkipCharmChecks skips Juju's add-charm checks (unitless: true,
 	// no hooks or dispatch alongside scriptlets).
 	SkipCharmChecks bool `json:"skip_charm_checks,omitempty"`
 }

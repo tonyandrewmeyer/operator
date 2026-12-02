@@ -3,8 +3,8 @@ def endpoint(config):
 
 def on_config_changed(event):
     print("config changed")
-    juju.set_status("maintenance", "configuring")
-    juju.set_status("active", endpoint(event.config))
+    juju.set_status("configuring", kind="maintenance")
+    juju.set_status(endpoint(event.config))
 
 def init():
     juju.observe("config_changed", on_config_changed)

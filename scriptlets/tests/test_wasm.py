@@ -67,7 +67,7 @@ def test_packed_charm(tmp_path: pathlib.Path):
     src = TESTDATA / 'set_status'
     archive = tmp_path / 'set-status.charm'
     with zipfile.ZipFile(archive, 'w') as z:
-        z.writestr('metadata.yaml', 'name: set-status\nassumes: [unitless]\n')
+        z.writestr('metadata.yaml', 'name: set-status\nunitless: true\n')
         for p in sorted((src / 'scriptlets').rglob('*.star')):
             z.write(p, p.relative_to(src).as_posix())
     with wasm(archive) as ctx:
@@ -87,7 +87,7 @@ def test_errors():
         ctx.run_raw('cc')
     with wasm(TESTDATA / 'step_limit') as ctx, pytest.raises(StepLimitError) as exc:
         ctx.run_raw(*event('relation_changed_2000'), measure=True)
-    assert exc.value.result is not None and exc.value.result.steps == 110046
+    assert exc.value.result is not None and exc.value.result.steps == 110047
 
 
 def test_interpreter_panic(tmp_path: pathlib.Path):

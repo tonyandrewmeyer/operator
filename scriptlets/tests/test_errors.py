@@ -114,6 +114,16 @@ def test_builtin_argument_error():
     assert exc.value.message == 'set_status: got 3 arguments, want at most 2'
 
 
+def test_builtin_argument_error_invalid_kind(tmp_path: pathlib.Path):
+    root = write_charm(tmp_path, handler('    juju.set_status("broken", kind="error")'))
+    with Context.from_charm(root) as ctx, pytest.raises(BuiltinArgumentError) as exc:
+        ctx.run_raw('config_changed')
+    assert exc.value.builtin == 'set_status'
+    assert exc.value.message == (
+        'invalid status kind "error": expected one of active, blocked, maintenance, waiting'
+    )
+
+
 def test_step_limit():
     data = json.loads((TESTDATA / 'events' / 'relation_changed_2000.json').read_text())
     name, attrs = data['name'], data['attrs']
@@ -127,7 +137,7 @@ def test_step_limit():
     assert e.position == Position('hook.star', 3, 5)
     assert e.result is not None
     assert e.result.step_budget is not None and e.result.step_budget.limit_hit
-    assert e.result.steps == 110046
+    assert e.result.steps == 110047
 
 
 def test_step_limit_at_load(tmp_path: pathlib.Path):
@@ -162,7 +172,7 @@ def test_invalid_event(tmp_path: pathlib.Path):
 
 
 def test_charm_invalid(tmp_path: pathlib.Path):
-    root = write_charm(tmp_path, handler('    pass'), assumes=False)
+    root = write_charm(tmp_path, handler('    pass'), unitless=False)
     with pytest.raises(InvalidCharmError) as exc:
         Context.from_charm(root)
     assert exc.value.phase == 'charm'

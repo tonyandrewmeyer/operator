@@ -69,11 +69,11 @@ def pytest_unconfigure(config: pytest.Config) -> None:
         _build_dir = None
 
 
-def write_charm(root: pathlib.Path, files: dict[str, str], assumes: bool = True) -> pathlib.Path:
+def write_charm(root: pathlib.Path, files: dict[str, str], unitless: bool = True) -> pathlib.Path:
     """Write a charm directory, as the runner's own Go tests do."""
     root.mkdir(parents=True, exist_ok=True)
-    if assumes:
-        files = {'charmcraft.yaml': 'assumes: [unitless]\n', **files}
+    if unitless:
+        files = {'metadata.yaml': 'unitless: true\n', **files}
     for name, content in files.items():
         p = root / name
         p.parent.mkdir(parents=True, exist_ok=True)

@@ -20,7 +20,7 @@ const testdata = "../../testdata"
 func charmDir(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root := t.TempDir()
-	files["charmcraft.yaml"] = "assumes: [unitless]\n"
+	files["metadata.yaml"] = "unitless: true\n"
 	for name, content := range files {
 		p := filepath.Join(root, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -112,10 +112,10 @@ func TestInvalidInput(t *testing.T) {
 func TestSetStatusIntents(t *testing.T) {
 	root := charmDir(t, map[string]string{"scriptlets/hook.star": `
 def handler(event):
-    juju.set_status("maintenance")
-    juju.set_status("active", "ready")
-    juju.set_status(status="blocked", message="kw")
-    juju.set_status("not-a-real-status", message=event.msg)
+    juju.set_status("", kind="maintenance")
+    juju.set_status("ready")
+    juju.set_status(kind="blocked", message="kw")
+    juju.set_status(event.msg, "waiting")
 
 def init():
     juju.observe("config_changed", handler)
@@ -128,8 +128,7 @@ def init():
 		{"set-status", map[string]any{"status": "maintenance", "message": ""}},
 		{"set-status", map[string]any{"status": "active", "message": "ready"}},
 		{"set-status", map[string]any{"status": "blocked", "message": "kw"}},
-		// Juju doesn't validate the status value.
-		{"set-status", map[string]any{"status": "not-a-real-status", "message": "anything goes"}},
+		{"set-status", map[string]any{"status": "waiting", "message": "anything goes"}},
 	}
 	if !reflect.DeepEqual(res.Intents, want) {
 		t.Fatalf("intents = %+v", res.Intents)
@@ -153,10 +152,10 @@ func TestConfigChangedEventName(t *testing.T) {
 	root := charmDir(t, map[string]string{"scriptlets/hook.star": `
 def on_config(event):
     print("config")
-    juju.set_status("active", "config")
+    juju.set_status("config")
 
 def on_other(event):
-    juju.set_status("blocked", "other")
+    juju.set_status("other", kind="blocked")
 
 def init():
     juju.observe("config_changed", on_config)
@@ -267,9 +266,15 @@ func TestErrorKinds(t *testing.T) {
 		{name: "alloc limit", files: handler("    x = [None] * 1000"), opts: Options{MaxAllocs: 4096},
 			kind: "alloc_limit", phase: "event", message: "exceeded memory allocation limits"},
 		{name: "set_status missing argument", files: handler("    juju.set_status()"),
-			kind: "builtin_argument_error", phase: "event", message: "set_status: missing argument for status", builtin: "set_status"},
+			kind: "builtin_argument_error", phase: "event", message: "set_status: missing argument for message", builtin: "set_status"},
 		{name: "set_status wrong type", files: handler("    juju.set_status(1)"),
-			kind: "builtin_argument_error", phase: "event", message: "set_status: for parameter status: got int, want string", builtin: "set_status"},
+			kind: "builtin_argument_error", phase: "event", message: "set_status: for parameter message: got int, want string", builtin: "set_status"},
+		{name: "set_status invalid kind", files: handler("    juju.set_status('ready', kind='ready')"),
+			kind: "builtin_argument_error", phase: "event", message: `invalid status kind "ready": expected one of active, blocked, maintenance, waiting`, builtin: "set_status"},
+		{name: "set_status kind reserved for Juju", files: handler("    juju.set_status('broken', kind='error')"),
+			kind: "builtin_argument_error", phase: "event", message: `invalid status kind "error"`, builtin: "set_status"},
+		{name: "set_status kind passed as message and message by keyword", files: handler("    juju.set_status('active', message='ready')"),
+			kind: "builtin_argument_error", phase: "event", message: `set_status: got multiple values for keyword argument "message"`, builtin: "set_status"},
 		{name: "set_status unknown keyword", files: handler("    juju.set_status('active', colour='green')"),
 			kind: "builtin_argument_error", phase: "event", message: "set_status: unexpected keyword argument \"colour\"", builtin: "set_status"},
 		{name: "observe outside init", files: handler("    juju.observe('x_y', handler)"),
@@ -322,7 +327,7 @@ func TestErrorKinds(t *testing.T) {
 
 func TestRuntimeErrorBacktrace(t *testing.T) {
 	res := runEvent(t, filepath.Join(testdata, "runtime_error"), event(t, "config_changed", `{"config": {"host": "h"}}`), noMeasure())
-	want := "Traceback (most recent call last):\n  hook.star:7:39: in on_config_changed\n  hook.star:2:52: in endpoint\nError: key \"port\" not in dict"
+	want := "Traceback (most recent call last):\n  hook.star:7:29: in on_config_changed\n  hook.star:2:52: in endpoint\nError: key \"port\" not in dict"
 	if res.Error.Backtrace != want {
 		t.Fatalf("backtrace = %q", res.Error.Backtrace)
 	}

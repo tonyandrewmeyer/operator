@@ -1,7 +1,1 @@
 type: charm
-name: fixture-syntax-error
-summary: Runner fixture
-description: Runner fixture (syntax_error).
-assumes:
-  - unitless
-  - juju >= 4.2

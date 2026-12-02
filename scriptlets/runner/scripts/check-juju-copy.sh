@@ -20,6 +20,7 @@ check() { # juju-path local-path
         -e 's#"github.com/juju/juju/core/application"#"scriptlet-runner/internal/coreapplication"#' \
         -e 's#"github.com/juju/juju/core/charm"#"scriptlet-runner/internal/corecharm"#' \
         -e 's#"github.com/juju/juju/core/life"#"scriptlet-runner/internal/corelife"#' \
+        -e 's#"github.com/juju/juju/core/status"#"scriptlet-runner/internal/corestatus"#' \
         -e 's#"github.com/juju/juju/internal/scriptlet"#"scriptlet-runner/internal/scriptlet"#' >"$tmp"
     if tail -n +5 "$here/$2" | diff -u "$tmp" - >/dev/null; then
         echo "same: $1"

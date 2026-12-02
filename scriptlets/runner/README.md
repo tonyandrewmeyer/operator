@@ -6,21 +6,24 @@ the `print`/`debug` output, the steps and allocations used, and a structured
 error. It's the core that the `scriptlet_testing` Python package (in the
 parent directory) wraps, and the binary its wheels bundle.
 
-The execution path is Juju's own code: `internal/unitless/` and
-`internal/domainunitless/` are copies of Juju's
-`internal/worker/unitless/{executor,intent,setstatus,scriptlet}.go` and
+The execution path is Juju's own code: `internal/scriptlet/`,
+`internal/unitless/` and `internal/domainunitless/` are copies of Juju's
+`internal/scriptlet/{doc,intent,registry,setstatus}.go`,
+`internal/worker/unitless/{executor,scriptlet,environment}.go` and
 `domain/unitless/types.go`, with only the import paths of Juju-internal
-packages rewritten (to the two small stand-ins in `internal/errors` and
-`internal/coreerrors`). `scripts/check-juju-copy.sh /path/to/juju [ref]`
-diffs them, and the starform/starlark pins, against a Juju checkout.
+packages rewritten (to small stand-ins in `internal/errors`,
+`internal/coreerrors`, `internal/coreapplication`, `internal/corecharm`,
+`internal/corelife` and `internal/corestatus`).
+`scripts/check-juju-copy.sh /path/to/juju [ref]` diffs them, and the
+starform/starlark pins, against a Juju checkout.
 
 ## Licence
 
 The runner is licensed under the GNU Affero General Public License v3.0
 only (`AGPL-3.0-only`); the full text is in `LICENSE`. Unlike the rest of
 this repository, which is Apache-2.0, because the runner contains Juju's
-code: `internal/unitless/` and `internal/domainunitless/` are copies of
-files from [juju/juju](https://github.com/juju/juju) (AGPLv3), taken at the
+code: `internal/scriptlet/`, `internal/unitless/` and
+`internal/domainunitless/` are copies of files from [juju/juju](https://github.com/juju/juju) (AGPLv3), taken at the
 commit recorded as `JujuCommit` in `main.go` and named at the top of each
 copied file, and `runner version` reports that commit.
 
@@ -109,7 +112,7 @@ logs and budgets. `error` is as for a run, in phase `charm` or `load`.
 `ok`):
 
 ```json
-{"protocol": 1, "juju_commit": "e1fccb82cf01ae203f1b4bd43401c39902778ef8",
+{"protocol": 1, "juju_commit": "dd67e2c9103e05728f92aa95f05e34ba7a091b95",
  "juju_tag": null, "juju_version": "4.2-beta1",
  "starform": "v0.0.0-20260521120235-5b4249f3efd2",
  "starlark": "v0.0.0-20250127110116-8c33ed2b410b", "go": "go1.26.0"}
@@ -117,7 +120,7 @@ logs and budgets. `error` is as for a run, in phase `charm` or `load`.
 
 `juju_commit` is the `juju/juju` commit the copied files came from,
 `juju_tag` the release tag at that commit (null while the commit isn't in a
-release: no tag contains `e1fccb8` yet), and `juju_version` the version in
+release: no tag contains `dd67e2c` yet), and `juju_version` the version in
 Juju's `core/version/version.go` at the commit, which is what a controller
 built from it reports. `check-juju-copy.sh` checks all three.
 
@@ -134,8 +137,8 @@ built from it reports. `check-juju-copy.sh` checks all three.
   "logs": [{"level": "print", "event": "config_changed", "path": "charm.star", "line": 9,
             "message": "serving on 8080",
             "juju": "scriptlet charm.star:9: serving on 8080", "juju_level": "INFO"}],
-  "steps": {"limit": 100000, "used": 116, "limit_hit": false, "measured": true},
-  "allocs": {"limit": 10485760, "used": 3416, "limit_hit": false, "measured": true},
+  "steps": {"limit": 100000, "used": 115, "limit_hit": false, "measured": true},
+  "allocs": {"limit": 10485760, "used": 3400, "limit_hit": false, "measured": true},
   "load": {"sources": ["charm.star", "lib/checks.star"], "logs": [],
            "steps": {...}, "allocs": {...}, "cached": false},
   "error": null
@@ -158,7 +161,7 @@ built from it reports. `check-juju-copy.sh` checks all three.
   {"kind": "runtime_error", "phase": "event",
    "message": "key \"port\" not in dict",
    "juju_log": "handling event \"config_changed\": key \"port\" not in dict",
-   "backtrace": "Traceback (most recent call last):\n  hook.star:7:39: in on_config_changed\n  hook.star:2:52: in endpoint\nError: key \"port\" not in dict",
+   "backtrace": "Traceback (most recent call last):\n  hook.star:7:29: in on_config_changed\n  hook.star:2:52: in endpoint\nError: key \"port\" not in dict",
    "position": {"path": "hook.star", "line": 2, "col": 52},
    "builtin": ""}
   ```
@@ -166,11 +169,15 @@ built from it reports. `check-juju-copy.sh` checks all three.
   `phase` is `input`, `charm`, `load` or `event`. `kind` is one of
   `syntax_error` (parse and resolve errors, including dialect violations
   such as `while`), `runtime_error`, `builtin_argument_error` (a builtin
-  rejected its arguments, e.g. `set_status()`), `step_limit`, `alloc_limit`,
+  rejected its arguments, e.g. `set_status()`, or a `set_status` kind
+  other than `active`, `blocked`, `maintenance` or `waiting`), `step_limit`,
+  `alloc_limit`,
   `load_path_error` (invalid file or `load()` path, or a missing file),
   `invalid_event` (an event name starform rejects), `charm_invalid` (what
-  Juju would refuse at add-charm: hooks or dispatch beside scriptlets, a
-  missing `assumes: [unitless]`, an empty source file), `invalid_input`,
+  Juju would refuse at add-charm: hooks or dispatch beside scriptlets,
+  scriptlets without `unitless: true` in the metadata or the reverse, an
+  empty source file; also a top-level `unitless` in `assumes`, which Juju
+  no longer provides, so the charm wouldn't deploy), `invalid_input`,
   `interpreter_panic` (a panic inside starform/Starlark, recovered; Juju
   wouldn't recover it) and `internal`. starform names compiled files
   `cached-<hash>.star`; `message`, `backtrace` and `position` map those back

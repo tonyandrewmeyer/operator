@@ -30,7 +30,7 @@ func paths(ch *Charm) []string {
 	return out
 }
 
-const meta = "assumes:\n  - unitless\n"
+const meta = "unitless: true\nassumes:\n  - virtual-charm >= 1.0\n"
 
 // The selection rules of readScriptletSources: recursive under scriptlets/,
 // path.Ext == ".star" exactly, regular files only (no symlinks), sorted by
@@ -125,12 +125,19 @@ func TestCharmChecks(t *testing.T) {
 		err   string
 	}{
 		{"ok", map[string]string{"charmcraft.yaml": meta, "scriptlets/a.star": "a = 1\n"}, ""},
-		{"metadata wins", map[string]string{"metadata.yaml": meta, "charmcraft.yaml": "assumes: []\n", "scriptlets/a.star": "x = 1\n"}, ""},
-		{"any-of", map[string]string{"charmcraft.yaml": "assumes:\n  - any-of:\n    - unitless\n    - k8s-api\n", "scriptlets/a.star": "x = 1\n"}, ""},
-		{"versioned feature isn't unitless", map[string]string{"charmcraft.yaml": "assumes:\n  - juju >= 4.2\n", "scriptlets/a.star": "x = 1\n"}, "does not assume unitless"},
+		{"metadata wins", map[string]string{"metadata.yaml": meta, "charmcraft.yaml": "type: charm\n", "scriptlets/a.star": "x = 1\n"}, ""},
+		{"no assumes", map[string]string{"metadata.yaml": "unitless: true\n", "scriptlets/a.star": "x = 1\n"}, ""},
+		{"YAML 1.1 bool", map[string]string{"metadata.yaml": "unitless: yes\n", "scriptlets/a.star": "x = 1\n"}, ""},
+		{"unitless false", map[string]string{"metadata.yaml": "unitless: false\n", "scriptlets/a.star": "x = 1\n"}, "does not set unitless: true"},
+		{"unitless absent", map[string]string{"metadata.yaml": "name: x\n", "scriptlets/a.star": "x = 1\n"}, "does not set unitless: true"},
+		{"unitless quoted", map[string]string{"metadata.yaml": "unitless: \"true\"\n", "scriptlets/a.star": "x = 1\n"}, `unitless: expected bool, got "true"`},
+		{"unitless list", map[string]string{"metadata.yaml": "unitless: [true]\n", "scriptlets/a.star": "x = 1\n"}, "unitless: expected bool"},
+		{"old assumes only", map[string]string{"metadata.yaml": "assumes:\n  - unitless\n", "scriptlets/a.star": "x = 1\n"}, "no longer reads assumes: [unitless]"},
+		{"old assumes kept", map[string]string{"metadata.yaml": "unitless: true\nassumes:\n  - unitless\n", "scriptlets/a.star": "x = 1\n"}, "Juju no longer provides"},
+		{"unitless in any-of is not checked", map[string]string{"metadata.yaml": "unitless: true\nassumes:\n  - any-of:\n    - unitless\n    - virtual-charm\n", "scriptlets/a.star": "x = 1\n"}, ""},
 		{"hooks", map[string]string{"charmcraft.yaml": meta, "scriptlets/a.star": "x = 1\n", "hooks/install": "#!/bin/sh\n"}, "alongside hooks"},
 		{"dispatch", map[string]string{"charmcraft.yaml": meta, "scriptlets/a.star": "x = 1\n", "dispatch": "#!/bin/sh\n"}, "alongside hooks"},
-		{"no scriptlets", map[string]string{"charmcraft.yaml": meta, "scriptlets/a.txt": "x"}, "has no scriptlets"},
+		{"no scriptlets", map[string]string{"charmcraft.yaml": meta, "scriptlets/a.txt": "x"}, "sets unitless: true but has no scriptlets"},
 		{"no metadata", map[string]string{"scriptlets/a.star": "x = 1\n"}, "no metadata.yaml"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

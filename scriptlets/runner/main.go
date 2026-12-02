@@ -25,7 +25,7 @@ import (
 
 // JujuCommit is the juju/juju commit the files in internal/scriptlet,
 // internal/unitless and internal/domainunitless were copied from.
-const JujuCommit = "e1fccb82cf01ae203f1b4bd43401c39902778ef8"
+const JujuCommit = "dd67e2c9103e05728f92aa95f05e34ba7a091b95"
 
 // JujuTag is the juju/juju release tag that JujuCommit is, or "" when the
 // commit isn't in any release yet (reported as null).
@@ -106,7 +106,7 @@ func addCommonFlags(fs *flag.FlagSet) commonFlags {
 		maxAllocs:  fs.Int64("max-allocs", 0, "allocation limit in bytes (default Juju's 10 MiB)"),
 		noMeasure:  fs.Bool("no-measure", false, "don't bisect for steps and allocations used"),
 		capFac:     fs.Int64("cap-factor", 0, "when a limit is hit, search up to this multiple of it (default 10)"),
-		skipChecks: fs.Bool("skip-charm-checks", false, "skip Juju's add-charm checks (assumes: [unitless], no hooks)"),
+		skipChecks: fs.Bool("skip-charm-checks", false, "skip Juju's add-charm checks (unitless: true, no hooks)"),
 		pretty:     fs.Bool("pretty", false, "indent the JSON output"),
 	}
 }

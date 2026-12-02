@@ -67,7 +67,7 @@ def test_float_stays_float(set_status: Context):
     ]
 
 
-def test_default_message(set_status: Context):
+def test_default_kind(set_status: Context):
     out = set_status.run_raw('update_status')
     assert out.intents == [Intent('set-status', {'status': 'active', 'message': ''})]
 
@@ -83,7 +83,7 @@ def test_packed_charm(tmp_path: pathlib.Path):
     src = TESTDATA / 'set_status'
     archive = tmp_path / 'set-status.charm'
     with zipfile.ZipFile(archive, 'w') as z:
-        z.writestr('metadata.yaml', 'name: set-status\nassumes: [unitless]\n')
+        z.writestr('metadata.yaml', 'name: set-status\nunitless: true\n')
         for p in sorted((src / 'scriptlets').rglob('*.star')):
             z.write(p, p.relative_to(src).as_posix())
     with Context.from_charm(archive) as ctx:
@@ -140,8 +140,8 @@ def test_measure_per_call(set_status: Context):
     out = set_status.run_raw(*event_file('config_changed_port'), measure=True)
     assert out.measured
     # Measured once and stable: runs are deterministic.
-    assert out.steps == 116
-    assert out.allocs == 3416
+    assert out.steps == 115
+    assert out.allocs == 3400
     assert out.load_steps > 0
     # The next call is back to the context's default.
     assert not set_status.run_raw(*event_file('config_changed_port')).measured
@@ -151,7 +151,7 @@ def test_measure_per_context():
     with Context.from_charm(TESTDATA / 'step_limit', measure=True) as ctx:
         assert ctx.load.step_budget is not None and ctx.load.step_budget.measured
         out = ctx.run_raw(*event_file('relation_changed_100'))
-        assert out.steps == 5545
+        assert out.steps == 5546
         assert out.intents == [
             Intent('set-status', {'status': 'active', 'message': '0 bad of 100'})
         ]

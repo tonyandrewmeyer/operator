@@ -40,8 +40,11 @@ var loadPathMessages = []string{
 	": file not found",
 }
 
-// starlark.UnpackArgs / UnpackPositionalArgs error shapes, after "<fn>: ".
-var unpackArgsMessage = regexp.MustCompile(`^(missing argument for |got \d+ arguments, want |for parameter |got multiple values for keyword argument |unexpected keyword arguments?)`)
+// starlark.UnpackArgs / UnpackPositionalArgs error shapes, after "<fn>: ",
+// and the argument checks Juju's builtins make after unpacking (set_status's
+// kind must be one of the kinds a scriptlet may set; that error has no
+// "<fn>: " prefix).
+var unpackArgsMessage = regexp.MustCompile(`^(missing argument for |got \d+ arguments, want |for parameter |got multiple values for keyword argument |unexpected keyword arguments?|invalid status kind )`)
 
 var cachedName = regexp.MustCompile(`cached-[0-9a-f]{8}\.star`)
 

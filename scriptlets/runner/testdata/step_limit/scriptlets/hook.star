@@ -8,7 +8,7 @@ def count_bad(units):
 
 def on_relation_changed(event):
     bad = count_bad(event.units)
-    juju.set_status("active" if bad == 0 else "blocked", "%d bad of %d" % (bad, len(event.units)))
+    juju.set_status("%d bad of %d" % (bad, len(event.units)), kind="active" if bad == 0 else "blocked")
 
 def init():
     juju.observe("relation_changed", on_relation_changed)

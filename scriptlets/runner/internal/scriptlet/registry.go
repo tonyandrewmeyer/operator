@@ -1,4 +1,4 @@
-// Code copied from juju/juju internal/scriptlet/registry.go at commit e1fccb82cf01ae203f1b4bd43401c39902778ef8.
+// Code copied from juju/juju internal/scriptlet/registry.go at commit dd67e2c9103e05728f92aa95f05e34ba7a091b95.
 // Do not edit: only the import paths of Juju-internal packages are rewritten
 // (see scripts/check-juju-copy.sh). Everything after this header is Juju's.
 

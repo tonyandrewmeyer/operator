@@ -2,15 +2,23 @@
 // directory or a packed .charm archive, using the rules Juju applies when it
 // reads a charm archive and validates it on add-charm.
 //
-// Juju references (juju/juju main at 1eb8e4039dfa):
+// Juju references (juju/juju main at dd67e2c9103e):
 //   - domain/deployment/charm/charmarchive.go, readScriptletSources: every
 //     archive member under "scriptlets/" whose path.Ext is ".star" and that is
 //     not a directory or a symlink, sorted by member name, with the
 //     "scriptlets/" prefix stripped to give the load path.
 //   - domain/application/service/charm.go, validateScriptletSources: no
-//     scriptlets alongside hooks/ or dispatch; scriptlets iff assumes
-//     includes "unitless" (searching any-of/all-of groups, as
-//     core/assumes.HasFeature does).
+//     scriptlets alongside hooks/ or dispatch; scriptlets iff the metadata
+//     sets "unitless: true".
+//   - domain/deployment/charm/meta.go, Meta.UnmarshalYAML: "unitless" must
+//     be a YAML boolean (yaml.v2's, so yes/no/on/off count) and defaults to
+//     false.
+//   - core/assumes: Juju no longer provides a "unitless" feature (it was
+//     replaced by "virtual-charm"), so a charm that still lists "unitless"
+//     at the top level of assumes fails to deploy. That's checked at deploy
+//     time rather than add-charm, but the runner reports it with the
+//     add-charm checks, since it's what every charm written for the old
+//     rules does.
 //
 // starform then skips any source whose path doesn't end in ".star" and
 // rejects invalid load paths when the sources are loaded; that happens in
@@ -46,7 +54,8 @@ type Source struct {
 type Charm struct {
 	Root    string
 	Sources []Source
-	// MetadataFile is the file assumes was read from, or "" if none.
+	// MetadataFile is the file unitless and assumes were read from, or "" if
+	// none.
 	MetadataFile string
 }
 
@@ -102,17 +111,24 @@ func Load(root string, check bool) (*Charm, error) {
 		return nil, &InvalidError{"charm has scriptlets alongside hooks or a dispatch file"}
 	}
 	if meta == nil {
-		return nil, &InvalidError{"charm has no metadata.yaml or charmcraft.yaml, so assumes can't be checked (use --skip-charm-checks to run anyway)"}
+		return nil, &InvalidError{"charm has no metadata.yaml or charmcraft.yaml, so unitless can't be checked (use --skip-charm-checks to run anyway)"}
 	}
-	unitless, err := assumesFeature(meta, "unitless")
+	unitless, assumesUnitless, err := readMeta(meta)
 	if err != nil {
 		return nil, &InvalidError{fmt.Sprintf("reading %s: %v", metadataFile, err)}
 	}
 	if hasScriptlets && !unitless {
-		return nil, &InvalidError{"charm has scriptlets but does not assume unitless"}
+		msg := "charm has scriptlets but does not set unitless: true"
+		if assumesUnitless {
+			msg += " (Juju no longer reads assumes: [unitless]; set unitless: true in metadata.yaml)"
+		}
+		return nil, &InvalidError{msg}
 	}
 	if unitless && !hasScriptlets {
-		return nil, &InvalidError{"charm assumes unitless but has no scriptlets"}
+		return nil, &InvalidError{"charm sets unitless: true but has no scriptlets"}
+	}
+	if assumesUnitless {
+		return nil, &InvalidError{`charm assumes unitless, which Juju no longer provides, so deploying it fails with "charm requires feature \"unitless\" but model does not support it" (remove it from assumes; unitless: true replaces it)`}
 	}
 	return ch, nil
 }
@@ -219,33 +235,41 @@ func readZip(f *zip.File) ([]byte, error) {
 // "unitless" or "juju >= 4.2".
 var featureName = regexp.MustCompile(`^\s*([a-z][a-z0-9-]*)`)
 
-func assumesFeature(meta []byte, feature string) (bool, error) {
-	var doc struct {
-		Assumes []any `yaml:"assumes"`
-	}
-	if err := yaml.Unmarshal(meta, &doc); err != nil {
-		return false, err
-	}
-	return exprHasFeature(doc.Assumes, feature), nil
+// yaml11Bools are the plain scalars yaml.v2 (which Juju reads metadata with)
+// resolves to a boolean. yaml.v3 only resolves true and false.
+var yaml11Bools = map[string]bool{
+	"y": true, "Y": true, "yes": true, "Yes": true, "YES": true,
+	"true": true, "True": true, "TRUE": true, "on": true, "On": true, "ON": true,
+	"n": false, "N": false, "no": false, "No": false, "NO": false,
+	"false": false, "False": false, "FALSE": false, "off": false, "Off": false, "OFF": false,
 }
 
-func exprHasFeature(v any, feature string) bool {
-	switch v := v.(type) {
-	case string:
-		m := featureName.FindStringSubmatch(v)
-		return m != nil && m[1] == feature
-	case []any:
-		for _, x := range v {
-			if exprHasFeature(x, feature) {
-				return true
-			}
-		}
-	case map[string]any:
-		for _, key := range []string{"any-of", "all-of"} {
-			if exprHasFeature(v[key], feature) {
-				return true
+// readMeta returns the metadata's unitless value (false if absent) and
+// whether a top-level assumes entry names the "unitless" feature.
+func readMeta(meta []byte) (unitless, assumesUnitless bool, err error) {
+	var doc struct {
+		Unitless yaml.Node `yaml:"unitless"`
+		Assumes  []any     `yaml:"assumes"`
+	}
+	if err := yaml.Unmarshal(meta, &doc); err != nil {
+		return false, false, err
+	}
+	for _, a := range doc.Assumes {
+		if v, ok := a.(string); ok {
+			if m := featureName.FindStringSubmatch(v); m != nil && m[1] == "unitless" {
+				assumesUnitless = true
 			}
 		}
 	}
-	return false
+	if n := doc.Unitless; n.Kind != 0 {
+		b, ok := false, false
+		if n.Kind == yaml.ScalarNode && (n.Tag == "!!bool" || (n.Tag == "!!str" && n.Style == 0)) {
+			b, ok = yaml11Bools[n.Value]
+		}
+		if !ok {
+			return false, assumesUnitless, fmt.Errorf("metadata: unitless: expected bool, got %q", n.Value)
+		}
+		unitless = b
+	}
+	return unitless, assumesUnitless, nil
 }

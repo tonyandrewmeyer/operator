@@ -1,4 +1,4 @@
-// Code copied from juju/juju internal/worker/unitless/executor.go at commit e1fccb82cf01ae203f1b4bd43401c39902778ef8.
+// Code copied from juju/juju internal/worker/unitless/executor.go at commit dd67e2c9103e05728f92aa95f05e34ba7a091b95.
 // Do not edit: only the import paths of Juju-internal packages are rewritten
 // (see scripts/check-juju-copy.sh). Everything after this header is Juju's.
 
@@ -130,6 +130,10 @@ func (e *starformExecutor) Handle(ctx context.Context, event domainunitless.Even
 	}
 
 	if err := e.scriptSet.Handle(ctx, &eo); err != nil {
+		// Rephrase deadline-exceeded errors as Starlark execution errors.
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, errors.Errorf("handling event %q: too much time taken: %w", event.Name, err)
+		}
 		return nil, errors.Errorf("handling event %q: %w", event.Name, err)
 	}
 	return collector.Intents(), nil

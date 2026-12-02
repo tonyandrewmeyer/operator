@@ -17,6 +17,12 @@ def test_config_changed_sets_active():
     assert out.logs == ['serving on 8080']
 ```
 
+As in Juju, the charm's `metadata.yaml` (or, in a source tree without one,
+`charmcraft.yaml`) must set `unitless: true`, and `Context.from_charm()`
+raises `InvalidCharmError` if it doesn't, or if the charm still has
+`unitless` in `assumes` (Juju replaced that with `virtual-charm`).
+`skip_charm_checks=True` skips these checks.
+
 The runner binary comes from `$SCRIPTLET_TESTING_RUNNER` if that's set, and
 otherwise from the copy bundled in the wheel:
 

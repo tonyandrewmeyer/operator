@@ -12,7 +12,7 @@ from .conftest import TESTDATA, skip_if_bundled
 STEP_LIMIT = TESTDATA / 'step_limit'
 SET_STATUS = TESTDATA / 'set_status'
 
-# 5,545 of 100,000 steps: 5.5% of the limit.
+# 5,546 of 100,000 steps: 5.5% of the limit.
 RELATION_100 = """
 import json, pathlib
 
@@ -44,10 +44,10 @@ def test_fixture_from_ini(pytester: pytest.Pytester):
 def test_ini_path_is_relative_to_ini_file(pytester: pytest.Pytester):
     charm = pytester.path / 'charm'
     charm.mkdir()
-    (charm / 'charmcraft.yaml').write_text('assumes: [unitless]\n')
+    (charm / 'metadata.yaml').write_text('unitless: true\n')
     (charm / 'scriptlets').mkdir()
     (charm / 'scriptlets' / 'hook.star').write_text(
-        'def h(event):\n    juju.set_status("waiting")\n\n'
+        'def h(event):\n    juju.set_status("", kind="waiting")\n\n'
         'def init():\n    juju.observe("start_up", h)\n'
     )
     pytester.makeini('[pytest]\nscriptlet_charm = charm\n')
@@ -113,7 +113,7 @@ def test_header_has_versions(pytester: pytest.Pytester):
     result = pytester.runpytest()
     result.stdout.fnmatch_lines([
         'scriptlet runner: *runner',
-        'scriptlet runner versions: juju 4.2-beta1 (e1fccb82cf01, untagged), '
+        'scriptlet runner versions: juju 4.2-beta1 (dd67e2c9103e, untagged), '
         'starform v0.0.0-*, '
         'starlark v0.0.0-*, go1.*, protocol 1',
     ])
@@ -149,14 +149,14 @@ def test_measure_ini_reports(pytester: pytest.Pytester):
         RELATION_100
         + """
 def test_it(scriptlet_ctx):
-    assert scriptlet_ctx.run_raw(*relation_changed_100()).steps == 5545
+    assert scriptlet_ctx.run_raw(*relation_changed_100()).steps == 5546
 """
     )
     result = pytester.runpytest()
     result.assert_outcomes(passed=1)
     result.stdout.fnmatch_lines([
         '*scriptlet budget*',
-        '*test_it: 5,545 of 100,000 steps (5.5%), 46,344 of 10,485,760 bytes (0.4%), '
+        '*test_it: 5,546 of 100,000 steps (5.5%), 46,368 of 10,485,760 bytes (0.4%), '
         'relation_changed event',
     ])
 
@@ -184,11 +184,11 @@ def test_it(scriptlet_ctx):
     )
     result = pytester.runpytest(*args)
     result.assert_outcomes(**{outcome: 1})
-    result.stdout.fnmatch_lines(['*5,545 of 100,000 steps (5.5%)*'])
+    result.stdout.fnmatch_lines(['*5,546 of 100,000 steps (5.5%)*'])
     if outcome == 'failed':
         result.stdout.fnmatch_lines([
             '*scriptlet budget: over 5% of the limit*',
-            '*relation_changed (event): 5,545*',
+            '*relation_changed (event): 5,546*',
         ])
 
 
@@ -210,7 +210,7 @@ def test_budget_ignores_expected_failures(pytester: pytest.Pytester):
     result = pytester.runpytest('--scriptlet-budget-fraction=0.5')
     result.assert_outcomes(passed=1)
     result.stdout.fnmatch_lines([
-        '*110,046 of 100,000 steps (110.0%), 867,144 of 10,485,760 bytes (8.3%), '
+        '*110,047 of 100,000 steps (110.0%), 867,168 of 10,485,760 bytes (8.3%), '
         'relation_changed event, failed'
     ])
 
@@ -233,7 +233,7 @@ def test_it():
 def test_budget_checks_load_phase(pytester: pytest.Pytester):
     charm = pytester.path / 'charm'
     (charm / 'scriptlets').mkdir(parents=True)
-    (charm / 'charmcraft.yaml').write_text('assumes: [unitless]\n')
+    (charm / 'metadata.yaml').write_text('unitless: true\n')
     (charm / 'scriptlets' / 'hook.star').write_text(
         'def h(event):\n    pass\n\n'
         'def init():\n    x = [i for i in range(400)]\n    juju.observe("start_up", h)\n'
@@ -255,7 +255,7 @@ def test_budget_checks_load_phase(pytester: pytest.Pytester):
 ALLOCATING_HOOK = """
 def h(event):
     for i in range(3000):
-        juju.set_status("active", "m")
+        juju.set_status("m")
 
 def init():
     juju.observe("start_up", h)
@@ -265,7 +265,7 @@ def init():
 def _allocating_charm(pytester: pytest.Pytester) -> None:
     charm = pytester.path / 'charm'
     (charm / 'scriptlets').mkdir(parents=True)
-    (charm / 'charmcraft.yaml').write_text('assumes: [unitless]\n')
+    (charm / 'metadata.yaml').write_text('unitless: true\n')
     (charm / 'scriptlets' / 'hook.star').write_text(ALLOCATING_HOOK)
     pytester.makeini('[pytest]\nscriptlet_charm = charm\n')
 
@@ -311,7 +311,7 @@ def test_budget_ignores_expected_alloc_failures(pytester: pytest.Pytester):
 def test_budget_checks_load_allocations(pytester: pytest.Pytester):
     charm = pytester.path / 'charm'
     (charm / 'scriptlets').mkdir(parents=True)
-    (charm / 'charmcraft.yaml').write_text('assumes: [unitless]\n')
+    (charm / 'metadata.yaml').write_text('unitless: true\n')
     (charm / 'scriptlets' / 'hook.star').write_text(
         'def h(event):\n    pass\n\n'
         'def init():\n    x = [[i, i] for i in range(400)]\n    juju.observe("start_up", h)\n'
@@ -339,8 +339,8 @@ def test_it(scriptlet_ctx):
     )
     pytester.runpytest('--junitxml=junit.xml', '-o', 'junit_family=xunit1')
     xml = (pytester.path / 'junit.xml').read_text()
-    assert f'name="scriptlet_max_step_fraction" value="{5545 / 100_000}"' in xml
-    assert f'name="scriptlet_max_alloc_fraction" value="{46344 / 10_485_760}"' in xml
+    assert f'name="scriptlet_max_step_fraction" value="{5546 / 100_000}"' in xml
+    assert f'name="scriptlet_max_alloc_fraction" value="{46368 / 10_485_760}"' in xml
 
 
 def test_summary_when_steps_and_allocations_peak_in_different_phases(
@@ -348,7 +348,7 @@ def test_summary_when_steps_and_allocations_peak_in_different_phases(
 ):
     charm = pytester.path / 'charm'
     (charm / 'scriptlets').mkdir(parents=True)
-    (charm / 'charmcraft.yaml').write_text('assumes: [unitless]\n')
+    (charm / 'metadata.yaml').write_text('unitless: true\n')
     # The event takes more steps than the load, but allocates less.
     (charm / 'scriptlets' / 'hook.star').write_text(
         'def h(event):\n    n = 0\n    for i in range(2000):\n        n = n + 0\n\n'

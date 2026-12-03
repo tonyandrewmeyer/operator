@@ -1925,6 +1925,7 @@ class ExecProcess(Generic[AnyStr]):
         cancel_stdin: Callable[[], None] | None,
         cancel_reader: int | None,
         threads: list[threading.Thread],
+        writer_errors: list[Exception] | None = None,
     ):
         self.stdin = stdin
         self.stdout = stdout
@@ -1940,6 +1941,9 @@ class ExecProcess(Generic[AnyStr]):
         self._cancel_stdin = cancel_stdin
         self._cancel_reader = cancel_reader
         self._threads = threads
+        # Filled in by the output forwarder threads if the stdout or stderr
+        # writer passed to Client.exec raises.
+        self._writer_errors = writer_errors if writer_errors is not None else []
         self._waited = False
 
     def __del__(self):
@@ -1956,6 +1960,9 @@ class ExecProcess(Generic[AnyStr]):
         Raises:
             ChangeError: if there was an error starting or running the process.
             ExecError: if the process exits with a non-zero exit code.
+            Exception: if writing to the ``stdout`` or ``stderr`` object passed
+                to :meth:`Client.exec` raised; the original exception is
+                re-raised once the process has finished.
         """
         with self._client._start_span('pebble wait'):
             exit_code = self._wait()
@@ -2003,6 +2010,11 @@ class ExecProcess(Generic[AnyStr]):
         self._stdio_ws.shutdown()
         if self._stderr_ws is not None:
             self._stderr_ws.shutdown()
+
+        # The caller's own writer failing means the output they asked for is
+        # incomplete, which is more useful to know than the exit code (#3008).
+        if self._writer_errors:
+            raise self._writer_errors[0]
 
         if change.err:
             raise ChangeError(change.err, change)
@@ -2146,8 +2158,35 @@ def _reader_to_websocket(
         logger.debug('exec stdin forwarder stopped: %s', e)
 
 
-def _websocket_to_writer(ws: _WebSocket, writer: _WebsocketWriter, encoding: str | None) -> None:
-    """Receive messages from websocket (until end signal) and write to writer."""
+def _websocket_to_writer(
+    ws: _WebSocket,
+    writer: _WebsocketWriter,
+    encoding: str | None,
+    errors: list[Exception] | None = None,
+) -> None:
+    """Receive messages from websocket (until end signal) and write to writer.
+
+    If the writer raises, the exception is appended to *errors* (if given) and
+    the rest of the output is read and discarded. The thread must keep reading
+    until the end signal, because Pebble doesn't finish the exec change until
+    all the output has been sent, so stopping early would leave the change
+    (and ExecProcess.wait) hanging (#3008).
+    """
+    failed = False
+
+    def write(data: str | bytes) -> None:
+        nonlocal failed
+        if failed:
+            return
+        try:
+            writer.write(data)
+        except Exception as e:
+            # The writer is supplied by the caller, so it could raise anything.
+            failed = True
+            logger.debug('exec output writer raised, discarding the rest of the output: %r', e)
+            if errors is not None:
+                errors.append(e)
+
     # A multi-byte character may be split across two websocket messages, so the
     # messages cannot be decoded independently. This runs in a thread, so a
     # decoding error would have nowhere to go, and would lose the rest of the output.
@@ -2184,11 +2223,11 @@ def _websocket_to_writer(ws: _WebSocket, writer: _WebsocketWriter, encoding: str
             chunk = decoder.decode(chunk)
             if not chunk:
                 continue
-        writer.write(chunk)
+        write(chunk)
     if decoder is not None:
         tail = decoder.decode(b'', final=True)
         if tail:
-            writer.write(tail)
+            write(tail)
 
 
 class _WebsocketWriter(io.BufferedIOBase):
@@ -3551,6 +3590,7 @@ class Client:
             cancel_stdin: Callable[[], None] | None = None
             cancel_reader: int | None = None
             threads: list[threading.Thread] = []
+            writer_errors: list[Exception] = []
 
             if stdin is not None:
                 if _has_fileno(stdin):
@@ -3574,7 +3614,7 @@ class Client:
                     process_stdin = io.TextIOWrapper(process_stdin, encoding=encoding, newline='')  # type: ignore
 
             if stdout is not None:
-                t = _start_thread(_websocket_to_writer, stdio_ws, stdout, encoding)
+                t = _start_thread(_websocket_to_writer, stdio_ws, stdout, encoding, writer_errors)
                 threads.append(t)
                 process_stdout = None
             else:
@@ -3592,7 +3632,9 @@ class Client:
             process_stderr = None
             if not combine_stderr:
                 if stderr is not None:
-                    t = _start_thread(_websocket_to_writer, stderr_ws, stderr, encoding)
+                    t = _start_thread(
+                        _websocket_to_writer, stderr_ws, stderr, encoding, writer_errors
+                    )
                     threads.append(t)
                 else:
                     ws = typing.cast('_WebSocket', stderr_ws)
@@ -3620,6 +3662,7 @@ class Client:
                 cancel_stdin=cancel_stdin,
                 cancel_reader=cancel_reader,
                 threads=threads,
+                writer_errors=writer_errors,
             )
             return process
 

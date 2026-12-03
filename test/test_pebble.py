@@ -4288,6 +4288,32 @@ class TestExec:
         ]
         assert io_ws.sends == []
 
+    @pytest.mark.parametrize('stream', ['stdout', 'stderr'])
+    @pytest.mark.parametrize('exit_code', [0, 1])
+    def test_wait_passed_output_writer_raises(
+        self, client: MockClient, stream: str, exit_code: int
+    ):
+        io_ws, stderr_ws, _ = self.add_responses(client, '123', exit_code)
+        ws = io_ws if stream == 'stdout' else stderr_ws
+        ws.receives.append(b'foo\n')
+        ws.receives.append(b'bar\n')
+        ws.receives.append('{"command":"end"}')
+        other = stderr_ws if stream == 'stdout' else io_ws
+        other.receives.append('{"command":"end"}')
+
+        class FullDisk(io.BytesIO):
+            def write(self, b: typing.Any) -> int:
+                raise OSError(28, 'No space left on device')
+
+        kwargs: dict[str, typing.Any] = {'stdout': io.BytesIO(), 'stderr': io.BytesIO()}
+        kwargs[stream] = FullDisk()
+        process = client.exec(['echo', 'foo'], encoding=None, **kwargs)
+        with pytest.raises(OSError) as excinfo:
+            process.wait()
+        assert excinfo.value.errno == 28
+        # The forwarder kept reading to the end, so Pebble can finish the change.
+        assert ws.receives == []
+
     def test_wait_passed_output_combine_stderr(self, client: MockClient):
         io_ws, _, _ = self.add_responses(client, '123', 0)
         io_ws.receives.append(b'foo\n')
@@ -4726,6 +4752,29 @@ class TestExec:
         reader = pebble._WebsocketReader(typing.cast('pebble._WebSocket', ws))
         assert reader.read() == b''
         assert reader.read() == b''  # Still EOF when called again.
+
+    @pytest.mark.parametrize('encoding', [None, 'utf-8'])
+    def test_websocket_to_writer_drains_after_writer_raises(self, encoding: str | None):
+        ws = MockWebsocket()
+        ws.receives = [b'foo', b'bar', b'baz \xc3', '{"command":"end"}']
+        calls: list[str | bytes] = []
+
+        class Failing:
+            def write(self, data: str | bytes) -> int:
+                calls.append(data)
+                raise ValueError('boom')
+
+        errors: list[Exception] = []
+        pebble._websocket_to_writer(
+            typing.cast('pebble._WebSocket', ws),
+            typing.cast('pebble._WebsocketWriter', Failing()),
+            encoding,
+            errors,
+        )  # Must return cleanly rather than raise.
+        assert ws.receives == []
+        assert len(calls) == 1  # No more writes once the writer has failed.
+        assert len(errors) == 1
+        assert isinstance(errors[0], ValueError)
 
     def test_websocket_to_writer_stops_on_closed_connection(self):
         ws = MockWebsocket()

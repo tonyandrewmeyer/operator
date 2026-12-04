@@ -1132,6 +1132,11 @@ class _JujuState:
         # application name, unit ID and relation ID. Each such unit still
         # runs relation-created and relation-broken, but never enters scope.
         self.closing: dict[tuple[str, int, int], _Integration] = {}
+        # Relations taken away by remove_relation that a unit is still in, by
+        # ID. As in Juju, a relation lasts until its last unit has left it
+        # (after its relation-broken), and so does the secret access granted
+        # over it.
+        self.removed: dict[int, _Integration] = {}
         # The units in scope of each relation to another application, as
         # (application name, unit ID, relation ID). A unit enters scope once
         # its relation-created has run, and only then does it see the units
@@ -2067,8 +2072,9 @@ class Juju:
         :meth:`integrate`. Each unit sees ``relation-departed`` for each unit
         on the other side, then ``relation-broken``; the relation leaves a
         unit's :class:`State` once ``relation-broken`` has been dispatched
-        there. Secrets granted over the relation stop being readable on the
-        other side when it is removed.
+        there. Secrets granted over the relation stay readable on the other
+        side until every unit has run ``relation-broken``, as Juju keeps the
+        access until the last unit leaves the relation.
 
         If this comes before the :meth:`settle` that would run a unit's
         ``relation-created``, that unit still runs ``relation-created`` and
@@ -2112,6 +2118,7 @@ class Juju:
         integration = candidates[0]
         # From here on, nothing new is carried across, and no unit joins.
         del self._state.integrations[integration.id]
+        self._state.removed[integration.id] = integration
         for end in integration.ends:
             remote_ids = [u.id for u in integration.remote(end.app).app._live_units]
             for unit in end.app._live_units:
@@ -2438,6 +2445,7 @@ class Juju:
             self._state.in_scope = {
                 k for k in self._state.in_scope if k[:2] != (app.name, unit_id)
             }
+            self._forget_removed_relations()
             if unit_id == app._leader_id:
                 self._elect_leader(app)
             self._sync_secrets()
@@ -2766,17 +2774,28 @@ class Juju:
         """Take a relation out of a unit's state after its ``relation-broken``.
 
         Grants of the unit's own secrets over the relation go with it, as
-        they do in Juju.
+        they do in Juju. For a removed relation, they go once no unit is
+        left in it, since until then Juju keeps the relation and the access
+        granted over it.
         """
         self._state.in_scope.discard((unit.app.name, unit.id, relation_id))
-        state = _without_relation(unit._state, relation_id)
-        secrets: list[Secret] = []
-        for secret in state.secrets:
-            if relation_id in secret.remote_grants:
-                grants = {k: v for k, v in secret.remote_grants.items() if k != relation_id}
-                secret = _replace_secret(secret, remote_grants=grants)
-            secrets.append(secret)
-        unit._state = dataclasses.replace(state, secrets=frozenset(secrets))
+        unit._state = _without_relation(unit._state, relation_id)
+        if relation_id in self._state.removed:
+            self._forget_removed_relations()
+        else:
+            _drop_grants(unit, relation_id)
+
+    def _forget_removed_relations(self) -> None:
+        """Let go of each removed relation that no unit is still in, and its grants."""
+        for relation_id, integration in list(self._state.removed.items()):
+            units = [u for end in integration.ends for u in end.app.units]
+            if any(_relation_by_id(u._state, relation_id) for u in units) or any(
+                key[2] == relation_id for key in self._state.closing
+            ):
+                continue
+            del self._state.removed[relation_id]
+            for unit in units:
+                _drop_grants(unit, relation_id)
 
     # Units and peer relations
     def _add_unit(self, app: App) -> Unit:
@@ -3124,7 +3143,9 @@ class Juju:
         wanted: dict[tuple[str, int], dict[str, Secret]] = {}
         for app, _, secret in owned:
             for relation_id, grantees in sorted(secret.remote_grants.items()):
-                integration = self._state.integrations.get(relation_id)
+                integration = self._state.integrations.get(relation_id) or self._state.removed.get(
+                    relation_id
+                )
                 if integration is None or all(end.app is not app for end in integration.ends):
                     continue
                 remote = integration.remote(app).app
@@ -3607,6 +3628,17 @@ def _peer_relation(state: State, endpoint: str) -> PeerRelation | None:
         if relation.endpoint == endpoint and isinstance(relation, PeerRelation):
             return relation
     return None
+
+
+def _drop_grants(unit: Unit, relation_id: int) -> None:
+    """Take the grants over a relation off the unit's own secrets."""
+    secrets: list[Secret] = []
+    for secret in unit._state.secrets:
+        if relation_id in secret.remote_grants:
+            grants = {k: v for k, v in secret.remote_grants.items() if k != relation_id}
+            secret = _replace_secret(secret, remote_grants=grants)
+        secrets.append(secret)
+    unit._state = dataclasses.replace(unit._state, secrets=frozenset(secrets))
 
 
 def _relation_by_id(state: State, relation_id: int) -> RelationBase | None:

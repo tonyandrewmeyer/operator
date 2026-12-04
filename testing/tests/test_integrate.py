@@ -918,6 +918,65 @@ def test_removing_the_relation_takes_the_secret_away(
     assert secret.remote_grants == {}
 
 
+def test_a_secret_granted_over_a_removed_relation_is_readable_until_broken(
+    juju: testing.Juju,
+):
+    # Juju keeps a relation, and the access granted over it, until its last
+    # unit has left it, after that unit's relation-broken.
+    class Granter(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            framework.observe(self.on['db'].relation_created, self._on_created)
+
+        def _on_created(self, event: ops.RelationCreatedEvent):
+            if self.unit.is_leader():
+                secret = self.app.add_secret({'key': 'value'})
+                secret.grant(event.relation)
+                event.relation.data[self.app]['secret'] = secret.id or ''
+
+    class Reader(ops.CharmBase):
+        _stored = ops.StoredState()
+
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            self._stored.set_default(secret='', seen=[])
+            framework.observe(self.on['db'].relation_changed, self._on_changed)
+            framework.observe(self.on['db'].relation_departed, self._read)
+            framework.observe(self.on['db'].relation_broken, self._read)
+
+        def _on_changed(self, event: ops.RelationChangedEvent):
+            assert event.app is not None
+            self._stored.secret = event.relation.data[event.app].get('secret', '')
+
+        def _read(self, event: ops.RelationEvent):
+            try:
+                value = self.model.get_secret(id=self._stored.secret).get_content()['key']
+            except (ops.SecretNotFoundError, ops.ModelError) as e:
+                value = type(e).__name__
+            self._stored.seen.append(f'{event.handle.kind}={value}')
+            self.unit.status = ops.ActiveStatus(' '.join(self._stored.seen))
+
+    prov = juju.deploy(testing.CharmSpec(Granter, meta=PROVIDER_META))
+    req = juju.deploy(testing.CharmSpec(Reader, meta=REQUIRER_META))
+    juju.integrate(prov, req)
+    juju.settle()
+    juju.remove_relation(prov, req)
+    trace = juju.settle()
+    # The provider leaves the relation first, and the secret is still readable.
+    order = [(d.unit_name, d.event.name) for d in trace]
+    assert order.index(('provider/0', 'db_relation_broken')) < order.index((
+        'requirer/0',
+        'db_relation_broken',
+    ))
+    assert req.leader.state.unit_status == testing.ActiveStatus(
+        'db_relation_departed=value db_relation_broken=value'
+    )
+    # Once both have left, the grant and the secret are gone.
+    assert req.leader.state.secrets == frozenset()
+    assert prov.leader.state.secrets
+    assert all(s.remote_grants == {} for s in prov.leader.state.secrets)
+
+
 def test_revoking_a_grant_takes_the_secret_away(juju: testing.Juju):
     class Revoker(ops.CharmBase):
         def __init__(self, framework: ops.Framework):

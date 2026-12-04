@@ -230,6 +230,10 @@ exclude = ["tracing/ops_tracing/vendor/*"]
     # All documentation linting.
     "D",
 ]
+"tools/tests_tools/*" = [
+    # All documentation linting.
+    "D",
+]
 "testing/src/scenario/_charmcraft_extensions.py" = [
     "line-too-long",  # E501: Auto-generated file; long description strings are unavoidable.
 ]
@@ -283,7 +287,7 @@ builtins-ignorelist = ["id", "min", "map", "range", "type", "TimeoutError", "Con
 # Whole trees rather than a list of directories, so that a new package or test
 # charm is checked from the day it's added. What isn't checked yet is listed
 # explicitly below instead.
-include = [".github/release", "ops", "test", "testing"]
+include = [".github/release", "ops", "test", "testing", "tools"]
 exclude = [
     "tracing/*",
     # Legacy, and not yet clean.
@@ -295,7 +299,7 @@ exclude = [
     "test/smoke",
     "testing/tests/benchmark",
 ]
-extraPaths = ["testing", "tracing"]
+extraPaths = ["testing", "tracing", "tools/src"]
 pythonVersion = "3.10" # check no python > 3.10 features are used
 pythonPlatform = "All"
 typeCheckingMode = "strict"

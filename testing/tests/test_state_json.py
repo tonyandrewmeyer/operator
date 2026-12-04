@@ -98,6 +98,7 @@ NON_TRIVIAL = testing.State(
                     'worker',
                     start=testing.ServiceStart.EXITS,
                     exit_code=testing.ServiceExitCode.SUCCESS,
+                    emits=[testing.Notice('example.com/started', last_data={'version': '2'})],
                 ),
             },
         )

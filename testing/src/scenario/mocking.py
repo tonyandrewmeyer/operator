@@ -17,7 +17,7 @@ import inspect
 import io
 import shutil
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -1028,8 +1028,8 @@ class _MockPebbleClient(_TestingPebbleClient):
         """Copy any new or changed notices into the state.
 
         Pebble keeps a notice once it has been recorded, so a notice the
-        charm produced during the run belongs in the output state -- that is
-        what lets the next run handle it.
+        workload or the charm produced during the run belongs in the output
+        state -- that is what lets the next run handle it.
         """
         object.__setattr__(
             self._container,
@@ -1049,6 +1049,25 @@ class _MockPebbleClient(_TestingPebbleClient):
         self._update_state_notices()
         return notice_id
 
+    def _emit_service_notices(self, services: Iterable[str]) -> None:
+        """Record the notices declared for each service that just started."""
+        emitted = False
+        for name in services:
+            behaviour = self._find_service_behaviour(name)
+            if behaviour is None or behaviour.start is ServiceStart.FAILS:
+                # A service that never started can't have notified anything.
+                continue
+            for notice in behaviour.emits:
+                notice_type = (
+                    notice.type
+                    if isinstance(notice.type, pebble.NoticeType)
+                    else pebble.NoticeType(notice.type)
+                )
+                self._notify(notice_type, notice.key, data=dict(notice.last_data))
+                emitted = True
+        if emitted:
+            self._update_state_notices()
+
     def replan_services(self, timeout: float = 30.0, delay: float = 0.1):
         # Real Pebble fails a replan the same way it fails an autostart when
         # an enabled service won't start, with kind='replan'.
@@ -1057,6 +1076,7 @@ class _MockPebbleClient(_TestingPebbleClient):
             return self._start_with_behaviours(enabled, kind='replan')
         super().replan_services(timeout=timeout, delay=delay)
         self._apply_exit_behaviours(enabled)
+        self._emit_service_notices(enabled)
         self._update_state_check_infos()
         self._shut_down_after_exits(enabled)
 
@@ -1072,6 +1092,7 @@ class _MockPebbleClient(_TestingPebbleClient):
             return self._start_with_behaviours(services)
         change_id = super().start_services(services, timeout=timeout, delay=delay)
         self._apply_exit_behaviours(services)
+        self._emit_service_notices(services)
         self._shut_down_after_exits(services)
         return change_id
 
@@ -1087,6 +1108,7 @@ class _MockPebbleClient(_TestingPebbleClient):
             return self._start_with_behaviours(services, kind='restart')
         change_id = super().restart_services(services, timeout=timeout, delay=delay)
         self._apply_exit_behaviours(services)
+        self._emit_service_notices(services)
         self._shut_down_after_exits(services)
         return change_id
 
@@ -1097,6 +1119,7 @@ class _MockPebbleClient(_TestingPebbleClient):
             return self._start_with_behaviours(enabled, kind='autostart')
         change_id = super().autostart_services(timeout=timeout, delay=delay)
         self._apply_exit_behaviours(enabled)
+        self._emit_service_notices(enabled)
         self._shut_down_after_exits(enabled)
         return change_id
 
@@ -1199,6 +1222,11 @@ class _MockPebbleClient(_TestingPebbleClient):
                     shuts_down = True
             else:
                 self._service_status[name] = pebble.ServiceStatus.ACTIVE
+
+        # The services that did start have notified, even though the call as a
+        # whole is about to fail: Pebble tracks each service independently.
+        failed = {name for name, _ in failing}
+        self._emit_service_notices(name for name in ordered if name not in failed)
 
         tasks: list[pebble.Task] = []
         bullets: list[str] = []

@@ -1132,3 +1132,119 @@ def test_no_warning_on_empty_container():
     assert not any(
         'mycontainer' in line.message and 'non-empty' in line.message for line in ctx.juju_log
     )
+
+
+# What the running process was started with: Pebble restarts a running service
+# only on a replan that finds its config changed, or a restart (Replan and
+# serviceForStart in Pebble's servstate).
+
+
+class _ServiceCharm(ops.CharmBase):
+    """On config-changed, adds a layer running the ``command`` option, then does ``then``."""
+
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.on.config_changed, self._on_config_changed)
+
+    def _on_config_changed(self, _: ops.ConfigChangedEvent):
+        container = self.unit.get_container('web')
+        layer: LayerDict = {
+            'services': {
+                'srv': {
+                    'override': 'replace',
+                    'command': str(self.config['command']),
+                    'startup': 'enabled',
+                }
+            }
+        }
+        container.add_layer('srv', layer, combine=True)
+        then = str(self.config['then'])
+        if then == 'replan':
+            container.replan()
+        elif then == 'start-if-stopped':
+            if not container.get_service('srv').is_running():
+                container.start('srv')
+        elif then == 'start':
+            container.start('srv')
+        elif then == 'restart':
+            container.restart('srv')
+
+
+_SERVICE_META = {'name': 'web', 'containers': {'web': {}}}
+_SERVICE_CONFIG = {'options': {'command': {'type': 'string'}, 'then': {'type': 'string'}}}
+
+
+def _run_service_charm(state: State, command: str, then: str) -> State:
+    ctx = Context(_ServiceCharm, meta=_SERVICE_META, config=_SERVICE_CONFIG)
+    state = dataclasses.replace(state, config={'command': command, 'then': then})
+    return ctx.run(ctx.on.config_changed(), state)
+
+
+def _process(state: State) -> tuple[str | None, int, pebble.ServiceStatus | None]:
+    container = state.get_container('web')
+    record = container._services.get('srv', {})
+    process = record.get('process') or {}
+    return process.get('command'), record.get('starts', 0), container.service_statuses.get('srv')
+
+
+def _first_start() -> State:
+    state = State(containers={Container('web', can_connect=True)})
+    state = _run_service_charm(state, 'server --port 1', 'replan')
+    assert _process(state) == ('server --port 1', 1, pebble.ServiceStatus.ACTIVE)
+    return state
+
+
+def test_replan_restarts_a_running_service_whose_config_changed():
+    state = _run_service_charm(_first_start(), 'server --port 2', 'replan')
+    assert _process(state) == ('server --port 2', 2, pebble.ServiceStatus.ACTIVE)
+
+
+def test_replan_leaves_an_unchanged_service_running():
+    state = _run_service_charm(_first_start(), 'server --port 1', 'replan')
+    assert _process(state) == ('server --port 1', 1, pebble.ServiceStatus.ACTIVE)
+
+
+@pytest.mark.parametrize('then', ['nothing', 'start-if-stopped'])
+def test_a_changed_layer_doesnt_reach_a_running_service_without_a_replan_or_restart(then: str):
+    state = _run_service_charm(_first_start(), 'server --port 2', then)
+    assert state.get_container('web').plan.services['srv'].command == 'server --port 2'
+    assert _process(state) == ('server --port 1', 1, pebble.ServiceStatus.ACTIVE)
+    # A later replan finds the change, and restarts it.
+    state = _run_service_charm(state, 'server --port 2', 'replan')
+    assert _process(state) == ('server --port 2', 2, pebble.ServiceStatus.ACTIVE)
+
+
+def test_starting_a_running_service_takes_the_config_but_not_into_the_process():
+    state = _run_service_charm(_first_start(), 'server --port 2', 'start')
+    assert _process(state) == ('server --port 1', 1, pebble.ServiceStatus.ACTIVE)
+    # Pebble now holds the new config, so a replan sees nothing to restart.
+    state = _run_service_charm(state, 'server --port 2', 'replan')
+    assert _process(state) == ('server --port 1', 1, pebble.ServiceStatus.ACTIVE)
+
+
+def test_restart_starts_a_new_process_with_the_plans_config():
+    state = _run_service_charm(_first_start(), 'server --port 2', 'restart')
+    assert _process(state) == ('server --port 2', 2, pebble.ServiceStatus.ACTIVE)
+    state = _run_service_charm(state, 'server --port 2', 'restart')
+    assert _process(state) == ('server --port 2', 3, pebble.ServiceStatus.ACTIVE)
+
+
+def test_replan_stops_a_service_gone_from_the_plan():
+    record = {
+        'srv': {'config': {'command': 'server'}, 'process': {'command': 'server'}, 'starts': 1}
+    }
+    container = Container(
+        'foo',
+        can_connect=True,
+        service_statuses={'srv': pebble.ServiceStatus.ACTIVE},
+        _services=record,
+    )
+    ctx = Context(ReplanCharm, meta={'name': 'foo', 'containers': {'foo': {}}})
+    state = ctx.run(ctx.on.config_changed(), State(containers={container}))
+    assert state.get_container('foo').service_statuses['srv'] == pebble.ServiceStatus.INACTIVE
+
+
+def test_the_record_doesnt_change_what_a_container_equals():
+    state = _first_start()
+    container = state.get_container('web')
+    assert container == dataclasses.replace(container, _services={})

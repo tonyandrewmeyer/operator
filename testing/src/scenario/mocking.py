@@ -958,8 +958,94 @@ class _MockPebbleClient(_TestingPebbleClient):
             infos.add(check_info)
         object.__setattr__(self._container, 'check_infos', frozenset(infos))
 
+    # Services: Pebble restarts a running service only on a replan that finds
+    # its config changed, or a restart; a start of a running one takes the
+    # plan's config into Pebble's record of the service but leaves the process
+    # as it is (``Replan`` and ``serviceForStart`` in Pebble's servstate). The
+    # record is ``Container._services``, kept between hooks.
+
+    @property
+    def _service_records(self) -> dict[str, dict[str, Any]]:
+        return self._container._services  # pyright: ignore[reportReturnType]
+
+    def _service_config(self, name: str) -> dict[str, Any] | None:
+        service = self._render_services().get(name)
+        if service is None:
+            return None
+        return copy.deepcopy(cast('dict[str, Any]', service.to_dict()))
+
+    def _start_process(self, name: str):
+        """Start a process for ``name`` with the plan's config: a start of a stopped service."""
+        config = self._service_config(name)
+        record = self._service_records.setdefault(name, {})
+        record['config'] = config
+        record['process'] = copy.deepcopy(config)
+        record['starts'] = record.get('starts', 0) + 1
+        self._service_status[name] = pebble.ServiceStatus.ACTIVE
+
+    def _start(self, name: str):
+        """A start: of a stopped service, a new process; of a running one, only Pebble's record."""
+        if self._service_status.get(name) == pebble.ServiceStatus.ACTIVE:
+            record = self._service_records.setdefault(name, {})
+            config = self._service_config(name)
+            # A service that was running before anything recorded it (a State
+            # built that way) runs with what the plan said then, as far as we know.
+            record.setdefault('process', copy.deepcopy(config))
+            record.setdefault('starts', 1)
+            record['config'] = config
+        else:
+            self._start_process(name)
+
+    def autostart_services(self, timeout: float = 30.0, delay: float = 0.1):
+        self._check_connection()
+        for name, service in self._render_services().items():
+            startup = pebble.ServiceStartup(service.startup or pebble.ServiceStartup.DISABLED)
+            if startup == pebble.ServiceStartup.ENABLED:
+                self._start(name)
+
+    def start_services(
+        self,
+        services: list[str],
+        timeout: float = 30.0,
+        delay: float = 0.1,
+    ) -> pebble.ChangeID:
+        running = {
+            n for n in services if self._service_status.get(n) == pebble.ServiceStatus.ACTIVE
+        }
+        change = super().start_services(services, timeout=timeout, delay=delay)
+        for name in services:
+            if name in running:
+                self._start(name)
+            else:
+                self._start_process(name)
+        return change
+
+    def restart_services(
+        self,
+        services: list[str],
+        timeout: float = 30.0,
+        delay: float = 0.1,
+    ) -> pebble.ChangeID:
+        change = super().restart_services(services, timeout=timeout, delay=delay)
+        for name in services:
+            self._start_process(name)
+        return change
+
     def replan_services(self, timeout: float = 30.0, delay: float = 0.1):
+        self._check_connection()
+        planned = self._render_services()
+        restart: list[str] = []
+        for name, record in list(self._service_records.items()):
+            if name in planned and self._service_config(name) == record.get('config'):
+                continue
+            # Changed, or gone from the plan: stopped, and started again if planned.
+            self._service_status[name] = pebble.ServiceStatus.INACTIVE
+            if name in planned:
+                restart.append(name)
         super().replan_services(timeout=timeout, delay=delay)
+        for name in restart:
+            if self._service_status.get(name) != pebble.ServiceStatus.ACTIVE:
+                self._start_process(name)
         self._update_state_check_infos()
 
     def add_layer(

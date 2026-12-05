@@ -1223,6 +1223,16 @@ class Container:
     service_statuses: Mapping[str, pebble.ServiceStatus]
     """The current status of each Pebble service running in the container."""
 
+    # What Pebble keeps for each service it has started (``serviceData`` in
+    # Pebble's servstate), which the plan alone can't say: ``config``, the
+    # service's config as Pebble last took it from the plan (on a start, a
+    # restart, or a replan that restarted it); ``process``, the config the
+    # running process was started with, which a start of an already-running
+    # service doesn't change; and ``starts``, how many processes have been
+    # started. Configs are ``pebble.Service.to_dict()`` dicts. A replan restarts
+    # a service whose ``config`` differs from the plan, as Pebble's does.
+    _services: Mapping[str, Mapping[str, Any]] = dataclasses.field(compare=False, repr=False)
+
     mounts: Mapping[str, Mount]
     """Provides access to the contents of the simulated container filesystem.
 
@@ -1289,6 +1299,7 @@ class Container:
         execs: Iterable[Exec] = (),
         notices: Iterable[Notice] = (),
         check_infos: Iterable[CheckInfo] = (),
+        _services: Mapping[str, Mapping[str, Any]] = {},
     ):
         # Juju passes the charm container name verbatim through to Kubernetes,
         # so the Kubernetes naming rules (RFC 1123 DNS label) apply.
@@ -1307,6 +1318,7 @@ class Container:
         # ServiceStatus is an enum and Mount is a frozen dataclass, so a shallow
         # copy of the mapping is enough.
         object.__setattr__(self, 'service_statuses', dict(service_statuses))
+        object.__setattr__(self, '_services', copy.deepcopy(dict(_services)))
         object.__setattr__(self, 'mounts', dict(mounts))
         object.__setattr__(self, 'execs', frozenset(execs))
         # Stored as list for backwards compatibility.

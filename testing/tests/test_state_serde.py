@@ -284,3 +284,19 @@ def test_sets_encode_the_same_whatever_order_they_were_built_in():
 def test_the_payload_records_the_version():
     payload = json.loads(_state_serde.encode_state(testing.State()))
     assert payload['ops_testing_version'] == ops.version.version
+
+
+def test_pebbles_service_record_survives_the_round_trip():
+    record = {
+        'app': {
+            'config': {'command': '/bin/app -v'},
+            'process': {'command': '/bin/app'},
+            'starts': 2,
+        }
+    }
+    container = testing.Container('myapp', can_connect=True, _services=record)
+    state = _state_serde.decode_state(
+        _state_serde.encode_state(testing.State(containers={container}))
+    )
+    # The record doesn't count towards equality, so compare it directly.
+    assert state.get_container('myapp')._services == record

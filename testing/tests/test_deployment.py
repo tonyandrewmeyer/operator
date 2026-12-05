@@ -490,6 +490,20 @@ def test_config_merges_with_existing_values(juju: testing.Juju):
     assert app.leader.state.config == {'log_level': 'debug', 'other': 'keep'}
 
 
+def test_config_refuses_an_unknown_option_and_changes_nothing(juju: testing.Juju):
+    schema = {'options': {'log_level': {'type': 'string', 'default': 'info'}}}
+    app = deploy_mycharm(juju, config_schema=schema)
+    juju.settle()
+    with pytest.raises(testing.errors.JujuError, match=r'^unknown option "slug"$'):
+        juju.config(app, {'log_level': 'debug', 'slug': 'foo'})
+    assert app.config == {'log_level': 'info'}
+    assert juju.settle() == []
+    # The model still takes a valid change afterwards.
+    juju.config(app, {'log_level': 'debug'})
+    assert [d.event.name for d in juju.settle()] == ['config_changed']
+    assert app.config == {'log_level': 'debug'}
+
+
 # add_unit
 
 

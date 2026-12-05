@@ -1832,9 +1832,21 @@ class Juju:
 
         The new values are merged over the existing ones, and
         ``config-changed`` is queued for every unit.
+
+        Raises:
+            JujuError: if the charm has no option with one of the names given.
+                As in Juju, nothing is changed and no event is queued.
         """
         self._check_open()
         self._check_deployed(app)
+        options = cast('Mapping[str, Any]', (app._config_schema or {}).get('options') or {})
+        for name in config:
+            if name not in options:
+                # Juju parses the settings against the charm's options before it
+                # stores any (setConfig and parseCharmSettings in
+                # apiserver/facades/client/application/application.go), and
+                # 'juju config' fails with the same message.
+                raise JujuError(f'unknown option {json.dumps(name)}')
         app._config.update(config)
         app._config_set.update(config)
         for unit in app.units:

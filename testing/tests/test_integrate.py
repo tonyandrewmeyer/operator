@@ -771,6 +771,9 @@ def test_an_isolated_charm_that_raises_puts_its_unit_in_error(
         '\n'
         '    def _on_install(self, _):\n'
         "        raise RuntimeError('install went wrong')\n"
+        '\n'
+        "if __name__ == '__main__':\n"
+        '    ops.main(Failing)\n'
     )
     with testing.Juju() as juju:
         failing = juju._deploy(root, python_executable=sys.executable)

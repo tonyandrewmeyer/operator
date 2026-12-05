@@ -82,12 +82,20 @@ def _run(request: dict[str, Any], charm_cache: dict[str, Any] | None = None) -> 
         charm_type = charm_cache[charm_source]
     else:
         with mocking.importing() if mocking is not None else contextlib.nullcontext():
-            charm_type = _charm_dispatch.load_charm_type(pathlib.Path(charm_source))
+            charm_type = _charm_dispatch.dispatched_charm_type(pathlib.Path(charm_source))
         if charm_cache is not None:
             charm_cache[charm_source] = charm_type
 
     event = _state_serde.decode_event(request['event'])
     state_in = _state_serde.decode_state(request['state_in'])
+
+    if charm_type is None:
+        # src/charm.py doesn't call ops.main: on Juju the hook runs none of the
+        # charm, succeeds, and changes nothing.
+        response: dict[str, Any] = {'state_out': _state_serde.encode_state(state_in)}
+        if event.action is not None:
+            response['action'] = {'results': {}, 'logs': []}
+        return response
 
     ctx = Context(
         charm_type,

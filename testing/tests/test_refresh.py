@@ -14,6 +14,8 @@ import pytest
 import ops
 from ops import testing
 
+from .helpers import charm_script
+
 JujuError = testing.errors.JujuError
 
 META: dict[str, Any] = {
@@ -162,7 +164,7 @@ def _write_charm(
         description: A charm on disk.
     """)
     )
-    (root / 'src' / 'charm.py').write_text(textwrap.dedent(body))
+    (root / 'src' / 'charm.py').write_text(charm_script(body))
     for name, text in (extra or {}).items():
         (root / name).write_text(text)
     return root

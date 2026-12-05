@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import re
+import textwrap
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -97,3 +99,17 @@ def state_delta(self: State, other: State) -> list[dict[str, Any]]:
     patch: list[dict[str, Any]] = []
     _dict_diff(dict_other, dict_self, '', patch)
     return sorted(patch, key=lambda obj: obj['path'] + obj['op'])
+
+
+def charm_script(source: str) -> str:
+    """``source`` ending as every charm's ``src/charm.py`` does, calling ``ops.main``.
+
+    Juju runs ``src/charm.py`` as a script, and only a script that calls
+    ``ops.main`` runs the charm, so ``Juju`` runs a charm on disk only if it
+    does. ``source`` must define exactly one ``CharmBase`` subclass, and
+    import ``ops``.
+    """
+    source = textwrap.dedent(source)
+    names = re.findall(r'^class (\w+)\([^)]*CharmBase[^)]*\):', source, re.MULTILINE)
+    assert len(names) == 1, f'expected one charm class, found {names}'
+    return f"{source.rstrip()}\n\n\nif __name__ == '__main__':\n    ops.main({names[0]})\n"

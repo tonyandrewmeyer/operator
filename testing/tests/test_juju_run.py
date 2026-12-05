@@ -492,3 +492,95 @@ def test_worker_charm_gets_undeclared_parameters_on_juju_3(worker_charm: pathlib
         juju.settle()
         task = juju.run(app.leader, 'echo', {'text': 'a', 'more': 'b'})
         assert task.results == {'keys': 'more,text'}
+
+
+# A charm whose script never calls ops.main.
+
+
+def _write_worker_charm(root: pathlib.Path, source: str) -> pathlib.Path:
+    (root / 'src').mkdir(parents=True)
+    (root / 'charmcraft.yaml').write_text(_CHARM_YAML)
+    (root / 'src' / 'charm.py').write_text(textwrap.dedent(source))
+    return root
+
+
+def _deploy(juju: testing.Juju, root: pathlib.Path, where: str) -> testing.App:
+    if where == 'worker':
+        return juju._deploy(root, python_executable=sys.executable)
+    return juju.deploy(root)
+
+
+@pytest.mark.parametrize('where', ['in-process', 'worker'])
+@pytest.mark.parametrize(
+    'ending',
+    [
+        # The __main__ block is there, but does something else.
+        "if __name__ == '__main__':\n    pass\n",
+        # There's no __main__ block at all.
+        '',
+    ],
+)
+def test_a_charm_that_never_calls_ops_main_runs_nothing(
+    tmp_path: pathlib.Path, where: str, ending: str
+):
+    # Juju runs src/charm.py as a script for every hook, so a script that
+    # doesn't call ops.main runs none of the charm: each hook succeeds and
+    # changes nothing, and an action completes with no results.
+    source = _CHARM_PY.replace("if __name__ == '__main__':\n    ops.main(WorkerCharm)\n", ending)
+    assert 'ops.main(' not in source
+    root = _write_worker_charm(tmp_path / 'no-main', source)
+    with testing.Juju(model_name='no-main') as juju:
+        app = _deploy(juju, root, where)
+        trace = juju.settle()
+        assert [d.event.name for d in trace] == [
+            'install',
+            'leader_elected',
+            'config_changed',
+            'start',
+        ]
+        assert app.leader.state.unit_status == testing.UnknownStatus()
+        task = juju.run(app.leader, 'bump', {'by': 4})
+        assert task.status == 'completed'
+        assert task.results == {}
+        assert list(task.log) == []
+        assert app.leader.state.unit_status == testing.UnknownStatus()
+
+
+@pytest.mark.parametrize('where', ['in-process', 'worker'])
+@pytest.mark.parametrize(
+    'call',
+    [
+        'ops.main(Second)',
+        # The legacy entry point, and importing it, end in the same place.
+        'ops.main.main(Second)',
+        'from ops.main import main\n    main(Second)',
+    ],
+)
+def test_the_class_passed_to_ops_main_is_the_one_that_runs(
+    tmp_path: pathlib.Path, where: str, call: str
+):
+    # A module with two charm classes is fine on Juju: ops.main says which runs.
+    source = _CHARM_PY.replace('ops.main(WorkerCharm)', call) + textwrap.dedent("""
+
+        class Second(WorkerCharm):
+            def _on_bump(self, event):
+                event.set_results({'second': 'yes'})
+        """)
+    # Second is defined after the __main__ block, so move the block to the end.
+    block = f"if __name__ == '__main__':\n    {call}\n"
+    source = source.replace(block, '') + '\n\n' + block
+    root = _write_worker_charm(tmp_path / 'two-classes', source)
+    with testing.Juju(model_name='two-classes') as juju:
+        app = _deploy(juju, root, where)
+        juju.settle()
+        assert juju.run(app.leader, 'bump').results == {'second': 'yes'}
+
+
+def test_ops_main_with_something_other_than_a_charm_class_is_refused(tmp_path: pathlib.Path):
+    source = _CHARM_PY.replace('ops.main(WorkerCharm)', "ops.main('WorkerCharm')")
+    root = _write_worker_charm(tmp_path / 'not-a-class', source)
+    with testing.Juju(model_name='not-a-class') as juju:
+        with pytest.raises(
+            RuntimeError, match=r"calls ops\.main with 'WorkerCharm', not a charm class"
+        ):
+            juju.deploy(root)

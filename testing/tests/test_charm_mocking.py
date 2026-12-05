@@ -22,6 +22,8 @@ from scenario import _charm_mocking
 import ops
 from ops import testing
 
+from .helpers import charm_script
+
 VAULT_CHARM = """
     import ops
 
@@ -65,7 +67,7 @@ def write_charm(
     """Write a charm's source tree under ``root`` and return its directory."""
     all_files = {
         'metadata.yaml': f'name: {name}\n',
-        'src/charm.py': charm,
+        'src/charm.py': charm_script(charm),
         'src/vault.py': VAULT_MODULE,
         **(files or {}),
     }

@@ -18,6 +18,8 @@ from scenario import _charmlibs_mocking
 
 from ops import testing
 
+from .helpers import charm_script
+
 LIBRARY = """
     def value():
         return 'real'
@@ -122,7 +124,7 @@ def install_testing(site: pathlib.Path, version: str = '1.2.0'):
 
 
 def charm(tmp_path: pathlib.Path, pyproject: str | None = None) -> pathlib.Path:
-    files = {'metadata.yaml': 'name: fakelib-user\n', 'src/charm.py': CHARM}
+    files = {'metadata.yaml': 'name: fakelib-user\n', 'src/charm.py': charm_script(CHARM)}
     if pyproject is not None:
         files['pyproject.toml'] = pyproject
     return write(tmp_path / 'charm', files)
@@ -321,7 +323,8 @@ def test_a_library_outside_charmlibs_can_register(
         entry_points='[ops.testing.mocking]\nvendorlib = vendorlib_fakes:mocked\n',
     )
     root = write(
-        tmp_path / 'vendor', {'metadata.yaml': 'name: vendor-user\n', 'src/charm.py': OTHER_CHARM}
+        tmp_path / 'vendor',
+        {'metadata.yaml': 'name: vendor-user\n', 'src/charm.py': charm_script(OTHER_CHARM)},
     )
     with testing.Juju() as juju:
         app = deploy(juju, root, isolated)

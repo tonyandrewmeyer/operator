@@ -11,8 +11,10 @@ import importlib
 import importlib.util
 import os
 import pathlib
+import runpy
 import sys
 import traceback
+import types
 import unittest.mock
 from collections.abc import Generator, Mapping
 
@@ -92,25 +94,104 @@ def load_charm_type(charm_source: pathlib.Path, module_name: str = 'charm') -> t
     Raises:
         RuntimeError: if zero or more than one charm class is found.
     """
+    module = _import_charm_module(charm_source, module_name)
+    return _only_charm_type(module, charm_source)
+
+
+def dispatched_charm_type(
+    charm_source: pathlib.Path, module_name: str = 'charm'
+) -> type[ops.CharmBase] | None:
+    """The charm class Juju would run, or ``None`` if it would run none.
+
+    Juju runs ``src/charm.py`` as a script for every hook (``dispatch`` execs
+    it), so the charm runs only if the script calls ``ops.main``, and it is
+    the class passed to ``ops.main`` that runs. This imports the module as
+    :func:`load_charm_type` does, then runs the file again as ``__main__``
+    with ``ops.main`` replaced, to see which class it is given, stopping at
+    that call. A charm whose script never calls ``ops.main`` (an
+    ``if __name__ == '__main__':`` block that does something else, or none
+    at all) gets ``None``: on Juju, every hook would run without running any
+    of the charm's code.
+
+    Raises:
+        RuntimeError: if the script calls ``ops.main`` with something that
+            isn't a charm class. An exception the script raises propagates,
+            as an import error does.
+    """
+    module = _import_charm_module(charm_source, module_name)
+    called = _ops_main_target(charm_source / 'src' / 'charm.py')
+    if called is _NOT_CALLED:
+        return None
+    if not (isinstance(called, type) and issubclass(called, ops.CharmBase)):
+        raise RuntimeError(
+            f'{charm_source}/src/charm.py calls ops.main with {called!r}, not a charm class.'
+        )
+    if called.__module__ != '__main__':
+        # Imported from another module, so the same class the import found.
+        return called
+    # Defined in charm.py itself: the class of that name in the imported module.
+    found: object = module
+    for part in called.__qualname__.split('.'):
+        found = getattr(found, part, None)
+    if isinstance(found, type) and issubclass(found, ops.CharmBase):
+        return found
+    return called
+
+
+class _OpsMainCalled(BaseException):
+    """Stops the script at its ``ops.main`` call.
+
+    A ``BaseException``, so that the script's own ``except Exception`` doesn't catch it.
+    """
+
+    def __init__(self, charm_class: object):
+        super().__init__()
+        self.charm_class = charm_class
+
+
+_NOT_CALLED = object()
+
+
+def _ops_main_target(script: pathlib.Path) -> object:
+    """What the script passes to ``ops.main`` when run as ``__main__``, or ``_NOT_CALLED``.
+
+    ``ops.main(...)``, the legacy ``ops.main.main(...)`` and
+    ``from ops.main import main`` all end in ``ops._main.main``, so that is
+    the one replaced.
+    """
+    from ops import _main
+
+    def record(charm_class: object, *args: object, **kwargs: object) -> None:
+        raise _OpsMainCalled(charm_class)
+
+    with unittest.mock.patch.object(_main, 'main', record):
+        try:
+            runpy.run_path(str(script), run_name='__main__')
+        except _OpsMainCalled as e:
+            return e.charm_class
+    return _NOT_CALLED
+
+
+def _import_charm_module(charm_source: pathlib.Path, module_name: str) -> types.ModuleType:
     sources = [str(charm_source / 'src'), str(charm_source / 'lib')]
     for entry in sources:
         if pathlib.Path(entry).exists() and entry not in sys.path:
             sys.path.insert(0, entry)
 
     if module_name == 'charm':
-        module = importlib.import_module('charm')
-    elif module_name in sys.modules:
-        module = sys.modules[module_name]
-    else:
-        spec = importlib.util.spec_from_file_location(
-            module_name, charm_source / 'src' / 'charm.py'
-        )
-        if spec is None or spec.loader is None:
-            raise RuntimeError(f'Cannot load {charm_source}/src/charm.py.')
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[module_name] = module
-        spec.loader.exec_module(module)
+        return importlib.import_module('charm')
+    if module_name in sys.modules:
+        return sys.modules[module_name]
+    spec = importlib.util.spec_from_file_location(module_name, charm_source / 'src' / 'charm.py')
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f'Cannot load {charm_source}/src/charm.py.')
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
 
+
+def _only_charm_type(module: types.ModuleType, charm_source: pathlib.Path) -> type[ops.CharmBase]:
     charm_types = [
         t
         for t in module.__dict__.values()

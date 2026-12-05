@@ -24,6 +24,8 @@ import pytest
 
 from ops import testing
 
+from .helpers import charm_script
+
 # Fake libraries, shaped like the real ones: everything that would reach a
 # cluster or snapd raises instead.
 
@@ -342,7 +344,7 @@ def write_charm(
     all_files = {
         'charmcraft.yaml': 'type: charm\nsummary: A charm.\ndescription: A charm.\n'
         + (meta if meta is not None else f'name: {name}\n'),
-        'src/charm.py': charm,
+        'src/charm.py': charm_script(charm),
         **(files or {}),
     }
     for path, content in all_files.items():

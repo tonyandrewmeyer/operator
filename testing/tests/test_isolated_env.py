@@ -24,6 +24,7 @@ import ops
 from ops import testing
 
 from . import local_index
+from .helpers import charm_script
 
 _ISOLATION = pathlib.Path(__file__).parent / 'test_isolation'
 _CONFDEP = {
@@ -74,7 +75,7 @@ def write_charm(
         shutil.copytree(_ISOLATION / 'charms' / 'alpha', root)
     else:
         (root / 'src').mkdir(parents=True)
-        (root / 'src' / 'charm.py').write_text(textwrap.dedent(source))
+        (root / 'src' / 'charm.py').write_text(charm_script(source))
         (root / 'metadata.yaml').write_text(f'name: {root.name}\n')
     for name, content in files.items():
         path = root / name

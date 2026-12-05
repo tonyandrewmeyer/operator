@@ -506,6 +506,26 @@ class _InProcessRunner(_Runner):
         self._contexts.clear()
 
 
+class _NoCharmRunner(_Runner):
+    """For a charm on disk whose ``src/charm.py`` never calls ``ops.main``.
+
+    Juju runs the script for every hook, and the script exits without running
+    the charm, so the hook succeeds and nothing changes: no status, no
+    relation data, no Pebble layer. An action completes with no results.
+    """
+
+    def run(self, unit_id: int, event: _Event, state: State, secret_seed: str) -> State:
+        return state
+
+    def run_action(
+        self, unit_id: int, event: _Event, state: State, secret_seed: str, *, skip_checks: bool
+    ) -> _ActionOutcome:
+        return _ActionOutcome(state, {}, [])
+
+    def close(self) -> None:
+        pass
+
+
 class _IsolatedRunner(_Runner):
     """Runs an on-disk charm in a subprocess, via :class:`IsolatedContext`.
 
@@ -816,10 +836,14 @@ class App:
             assert self._charm_source is not None
             # The charm import itself runs inside the defaults.
             with mocking.importing():
-                charm_type = _charm_dispatch.load_charm_type(
+                charm_type = _charm_dispatch.dispatched_charm_type(
                     self._charm_source,
                     module_name=f'_ops_testing_charm_{uuid4().hex}',
                 )
+            if charm_type is None:
+                # src/charm.py doesn't call ops.main, so Juju would run none of it.
+                self._runner = _NoCharmRunner()
+                return
         self._charm_type = charm_type
         self._runner = _InProcessRunner(
             charm_type,
@@ -1330,7 +1354,12 @@ class Juju:
                 ``juju deploy``; pass a :class:`pathlib.Path` for an absolute
                 path. A charm class is shorthand for a ``CharmSpec`` with no
                 mocking, with its metadata loaded from the files beside its
-                source, as ``Context`` does.
+                source, as ``Context`` does. A charm on disk runs as Juju runs
+                it, with ``src/charm.py`` run as a script for each hook: the
+                class it passes to ``ops.main`` is the one that runs, and if
+                it never calls ``ops.main``, every hook succeeds without
+                running any of the charm, and every action completes with no
+                results.
             app: Application name. Defaults to the charm's name from its
                 metadata.
             config: Application configuration. Merged over the defaults

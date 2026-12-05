@@ -21,6 +21,8 @@ from scenario import _deployment
 import ops
 from ops import testing
 
+from .helpers import charm_script
+
 PROVIDER = """
     import json
 
@@ -64,7 +66,7 @@ REQUIRER = """
 
 def write_charm(root: pathlib.Path, name: str, source: str, role: str) -> pathlib.Path:
     (root / 'src').mkdir(parents=True)
-    (root / 'src' / 'charm.py').write_text(textwrap.dedent(source))
+    (root / 'src' / 'charm.py').write_text(charm_script(source))
     (root / 'charmcraft.yaml').write_text(
         textwrap.dedent(f"""\
             name: {name}

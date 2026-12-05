@@ -27,6 +27,8 @@ from scenario import _deployment
 import ops
 from ops import testing
 
+from .helpers import charm_script
+
 # The isolation fixtures (charms with mutually incompatible dependencies, and
 # the dependency trees themselves) are shared with the isolation tests.
 _ISOLATION = pathlib.Path(__file__).parent / 'test_isolation'
@@ -1278,7 +1280,7 @@ def write_charm(
 ) -> pathlib.Path:
     """Write a charm's source tree under ``root`` and return its directory."""
     (root / 'src').mkdir(parents=True)
-    (root / 'src' / 'charm.py').write_text(textwrap.dedent(source))
+    (root / 'src' / 'charm.py').write_text(charm_script(source))
     if metadata:
         (root / 'metadata.yaml').write_text(metadata)
     for name, content in (files or {}).items():

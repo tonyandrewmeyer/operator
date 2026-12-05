@@ -38,6 +38,7 @@ from . import (
     _actions,
     _charm_dispatch,
     _charm_mocking,
+    _config,
     _environment,
     _secret_access,
     _state_serde,
@@ -754,10 +755,12 @@ class App:
         self._workload_roots: dict[int, pathlib.Path] = {}
         self._meta = dict(meta)
         self._metadata, self._config_schema, self._actions = _split_meta(meta)
+        # As 'juju deploy --config' parses them.
+        config = _config.settings(self._config_schema, config or {})
         self._config = _merged_config(self._config_schema, config)
         # The values the deployer set, as opposed to defaults: a refresh keeps
         # these and takes the new charm's defaults for everything else.
-        self._config_set: dict[str, Any] = dict(config or {})
+        self._config_set: dict[str, Any] = dict(config)
         self._state_template = state_template if state_template is not None else State()
         self._trust = trust
         self._mocked = dict(mocked) if mocked is not None else {}
@@ -1331,7 +1334,8 @@ class Juju:
             app: Application name. Defaults to the charm's name from its
                 metadata.
             config: Application configuration. Merged over the defaults
-                declared in the charm's config options.
+                declared in the charm's config options, and parsed as
+                ``juju deploy --config`` parses it (see :meth:`config`).
             state_template: The starting :class:`State` for every unit of the
                 application, including units added later with
                 :meth:`add_unit`. Use it for what ``Juju`` can't know, such as
@@ -1380,7 +1384,10 @@ class Juju:
         Raises:
             JujuError: if an application of this name already exists,
                 ``num_units`` is not positive, the charm or the template is
-                not accepted, ``isolated`` or ``requirements`` is given
+                not accepted (a config option of unknown type, or a default
+                that isn't of its option's type, as Juju refuses them),
+                ``config`` names an unknown option or has a value that doesn't
+                parse as its option's type, ``isolated`` or ``requirements`` is given
                 where it can't apply, ``mocked`` is given with ``isolated``,
                 the charm's mocking can't be set up with ``mocked``, or the
                 isolated environment can't be built: ``uv`` isn't on ``PATH``,
@@ -1831,22 +1838,21 @@ class Juju:
         """Change an application's configuration, as ``juju config`` would.
 
         The new values are merged over the existing ones, and
-        ``config-changed`` is queued for every unit.
+        ``config-changed`` is queued for every unit. Each value is parsed as
+        Juju parses ``key=value``, with a Python value written as Jubilant
+        writes it (``True`` as ``true``, anything else with ``str()``), so the
+        charm sees it as its option's type: ``{'port': '8080'}`` gives an
+        ``int`` option ``8080``, and ``{'name': 5}`` a ``string`` option
+        ``'5'``.
 
         Raises:
-            JujuError: if the charm has no option with one of the names given.
-                As in Juju, nothing is changed and no event is queued.
+            JujuError: if the charm has no option with one of the names given,
+                or a value doesn't parse as its option's type. As in Juju,
+                nothing is changed and no event is queued.
         """
         self._check_open()
         self._check_deployed(app)
-        options = cast('Mapping[str, Any]', (app._config_schema or {}).get('options') or {})
-        for name in config:
-            if name not in options:
-                # Juju parses the settings against the charm's options before it
-                # stores any (setConfig and parseCharmSettings in
-                # apiserver/facades/client/application/application.go), and
-                # 'juju config' fails with the same message.
-                raise JujuError(f'unknown option {json.dumps(name)}')
+        config = _config.settings(app._config_schema, config)
         app._config.update(config)
         app._config_set.update(config)
         for unit in app.units:
@@ -3590,13 +3596,22 @@ def _joined_meta(
 def _split_meta(
     meta: Mapping[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]:
-    """``charmcraft.yaml``-shaped metadata, split into the three that ``Context`` takes."""
+    """``charmcraft.yaml``-shaped metadata, split into the three that ``Context`` takes.
+
+    The config options are as Juju reads them, each with its type and its
+    default coerced to that type.
+
+    Raises:
+        JujuError: if an option's type is unknown or its default isn't of its
+            type, as ``juju deploy`` and ``juju refresh`` fail when they read
+            such a charm.
+    """
     metadata = dict(meta)
     config = metadata.pop('config', None)
     actions = metadata.pop('actions', None)
     return (
         metadata,
-        dict(config) if config is not None else None,
+        _config.options(config),
         dict(actions) if actions is not None else None,
     )
 

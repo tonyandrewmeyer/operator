@@ -504,6 +504,183 @@ def test_config_refuses_an_unknown_option_and_changes_nothing(juju: testing.Juju
     assert app.config == {'log_level': 'debug'}
 
 
+TYPED = {
+    'options': {
+        'log_level': {'type': 'string', 'default': 'info'},  # MyCharm reads it.
+        'name': {'type': 'string', 'default': 'x'},
+        'port': {'type': 'int', 'default': 80},
+        'ratio': {'type': 'float', 'default': 0.5},
+        'debug': {'type': 'boolean', 'default': False},
+    }
+}
+
+
+def test_config_parses_values_as_juju_config_does(juju: testing.Juju):
+    app = deploy_mycharm(juju, config_schema=TYPED)
+    juju.config(app, {'name': 5, 'port': '8080', 'ratio': 2, 'debug': 'true'})
+    assert app.config == {
+        'log_level': 'info',
+        'name': '5',
+        'port': 8080,
+        'ratio': 2.0,
+        'debug': True,
+    }
+    juju.config(app, {'name': True, 'debug': False})
+    assert app.config['name'] == 'true'
+    assert app.config['debug'] is False
+    # What the charm sees is the parsed value, not what was passed.
+    juju.settle()
+    assert app.leader.state.config['port'] == 8080
+
+
+@pytest.mark.parametrize(
+    'values,message',
+    [
+        ({'port': 'eighty'}, 'option "port" expected int, got "eighty"'),
+        ({'port': 1.5}, 'option "port" expected int, got "1.5"'),
+        ({'port': True}, 'option "port" expected int, got "true"'),
+        ({'port': ' 80'}, 'option "port" expected int, got " 80"'),
+        ({'port': '1_000'}, 'option "port" expected int, got "1_000"'),
+        ({'ratio': 'half'}, 'option "ratio" expected float, got "half"'),
+        ({'ratio': '1e400'}, 'option "ratio" expected float, got "1e400"'),
+        ({'debug': 'yes'}, 'option "debug" expected boolean, got "yes"'),
+        # ParseBool takes "1" and "0", but not "2".
+        ({'debug': 2}, 'option "debug" expected boolean, got "2"'),
+    ],
+)
+def test_config_refuses_a_value_of_the_wrong_type_and_changes_nothing(
+    juju: testing.Juju, values: dict[str, Any], message: str
+):
+    app = deploy_mycharm(juju, config_schema=TYPED)
+    juju.settle()
+    before = dict(app.config)
+    with pytest.raises(testing.errors.JujuError, match=f'^{re.escape(message)}$'):
+        juju.config(app, {'name': 'changed', **values})
+    assert app.config == before
+    assert juju.settle() == []
+
+
+def test_deploy_config_is_parsed_as_juju_deploy_config_does(juju: testing.Juju):
+    app = deploy_mycharm(juju, config_schema=TYPED, config={'port': '8080', 'debug': 'True'})
+    assert app.config == {
+        'log_level': 'info',
+        'name': 'x',
+        'port': 8080,
+        'ratio': 0.5,
+        'debug': True,
+    }
+    with pytest.raises(testing.errors.JujuError, match=r'^unknown option "slug"$'):
+        juju.deploy(spec(MyCharm, config=TYPED), app='other', config={'slug': 'x'})
+    with pytest.raises(testing.errors.JujuError, match=r'^option "port" expected int, got "x"$'):
+        juju.deploy(spec(MyCharm, config=TYPED), app='other', config={'port': 'x'})
+    assert 'other' not in juju.apps
+
+
+@pytest.mark.parametrize(
+    'option,expected',
+    [
+        # juju/schema's checkers coerce a default to its option's type.
+        ({'type': 'int', 'default': '0x10'}, 16),
+        ({'type': 'int', 'default': '010'}, 8),
+        ({'type': 'int', 'default': '-12'}, -12),
+        ({'type': 'float', 'default': 3}, 3.0),
+        ({'type': 'boolean', 'default': 'T'}, True),
+        ({'type': 'boolean', 'default': 'false'}, False),
+        # An option with no type is a string.
+        ({'default': 'abc'}, 'abc'),
+        # A missing default, and an empty string default, are always accepted.
+        ({'type': 'int'}, None),
+        ({'type': 'secret', 'default': ''}, ''),
+    ],
+)
+def test_deploy_coerces_config_defaults_as_juju_does(
+    juju: testing.Juju, option: dict[str, Any], expected: Any
+):
+    app = deploy_mycharm(juju, config_schema={'options': {'opt': option}})
+    assert app.config.get('opt') == expected
+    assert type(app.config.get('opt')) is type(expected)
+
+
+@pytest.mark.parametrize(
+    'option,message',
+    [
+        (
+            {'type': 'string', 'default': 123},
+            'invalid config default: option "opt" expected string, got 123',
+        ),
+        (
+            {'type': 'string', 'default': 1.0},
+            'invalid config default: option "opt" expected string, got 1',
+        ),
+        (
+            {'type': 'int', 'default': 'eighty'},
+            'invalid config default: option "opt" expected int, got "eighty"',
+        ),
+        (
+            {'type': 'int', 'default': 1.5},
+            'invalid config default: option "opt" expected int, got 1.5',
+        ),
+        (
+            {'type': 'int', 'default': True},
+            'invalid config default: option "opt" expected int, got true',
+        ),
+        (
+            {'type': 'float', 'default': '1.5'},
+            'invalid config default: option "opt" expected float, got "1.5"',
+        ),
+        (
+            {'type': 'boolean', 'default': 1},
+            'invalid config default: option "opt" expected boolean, got 1',
+        ),
+        (
+            {'type': 'boolean', 'default': 'yes'},
+            'invalid config default: option "opt" expected boolean, got "yes"',
+        ),
+        (
+            {'type': 'secret', 'default': 'not-a-secret'},
+            'invalid config default: option "opt" expected secret, got "not-a-secret"',
+        ),
+        (
+            {'type': 'number', 'default': 1},
+            'invalid config: option "opt" has unknown type "number"',
+        ),
+    ],
+)
+def test_deploy_refuses_a_config_default_juju_would(
+    juju: testing.Juju, option: dict[str, Any], message: str
+):
+    with pytest.raises(testing.errors.JujuError, match=f'^{re.escape(message)}$'):
+        deploy_mycharm(juju, config_schema={'options': {'opt': option}})
+    assert 'myapp' not in juju.apps
+
+
+def test_deploy_from_disk_refuses_a_config_default_juju_would(
+    juju: testing.Juju, tmp_path: pathlib.Path
+):
+    (tmp_path / 'src').mkdir()
+    (tmp_path / 'charmcraft.yaml').write_text(
+        textwrap.dedent("""\
+        name: webserver
+        type: charm
+        summary: s
+        description: d
+        config:
+          options:
+            webserver-key:
+              default: 123
+              type: string
+        """)
+    )
+    (tmp_path / 'src' / 'charm.py').write_text(
+        'import ops\n\nclass C(ops.CharmBase):\n    pass\n\n'
+        "if __name__ == '__main__':\n    ops.main(C)\n"
+    )
+    message = 'invalid config default: option "webserver-key" expected string, got 123'
+    with pytest.raises(testing.errors.JujuError, match=f'^{re.escape(message)}$'):
+        juju.deploy(tmp_path)
+    assert juju.apps == {}
+
+
 # add_unit
 
 

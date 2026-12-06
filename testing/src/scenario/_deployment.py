@@ -1165,10 +1165,16 @@ class _JujuState:
         # over it.
         self.removed: dict[int, _Integration] = {}
         # The units in scope of each relation to another application, as
-        # (application name, unit ID, relation ID). A unit enters scope once
-        # its relation-created has run, and only then does it see the units
-        # on the other side join, or they see it.
+        # (application name, unit ID, relation ID). A unit enters scope as
+        # its relation-created is dispatched, before the hook runs, as in
+        # Juju, and only then does it see the units on the other side join,
+        # or they see it.
         self.in_scope: set[tuple[str, int, int]] = set()
+        # The units whose relation-created was queued by integrate(), keyed
+        # as in_scope. Both sides of a new relation run relation-created at
+        # the same time, so what one side writes there reaches the other
+        # after the joins (see Juju._enter_scope).
+        self.new_on_both_sides: set[tuple[str, int, int]] = set()
         # Every dispatch under this Juju, counted from 0; it seeds the IDs of
         # the secrets a dispatch creates.
         self.dispatches = 0
@@ -2085,11 +2091,14 @@ class Juju:
         ``relation-created`` on each unit on both sides before anything else
         that's waiting for that unit (straight after ``install``, for a unit
         that hasn't been installed yet), and the relation is in a unit's
-        :class:`State` from its ``relation-created`` on, as in Juju. Once a
-        unit's ``relation-created`` has run, it has entered the relation's
-        scope, and from then on each unit on one side runs
-        ``relation-joined`` and ``relation-changed`` for each unit on the
-        other side that is in scope too.
+        :class:`State` from its ``relation-created`` on, as in Juju. A unit
+        enters the relation's scope as its ``relation-created`` is
+        dispatched, as Juju's uniter enters scope before it runs that hook,
+        and from then on each unit on one side runs ``relation-joined`` and
+        ``relation-changed`` for each unit on the other side that is in scope
+        too. What either side writes in its ``relation-created`` reaches the
+        other side after those joins, as both sides run ``relation-created``
+        at the same time in Juju.
 
         Either side can be a charm on disk or a :class:`CharmSpec`, running in
         the test process or in a worker process.
@@ -2104,13 +2113,14 @@ class Juju:
         integration = _Integration(self._new_relation_id(), (end1, end2), interface)
         self._state.integrations[integration.id] = integration
 
-        # A unit enters the relation, and gets it in its State, when its
-        # relation-created is dispatched (see _enter_relation_event).
-        # A unit enters the relation's scope once its relation-created has
-        # run, and the joins follow from there (see _enter_scope).
+        # A unit enters the relation, gets it in its State, and enters its
+        # scope when its relation-created is dispatched (see
+        # _enter_relation_event), and the joins follow from there (see
+        # _enter_scope).
         for end in integration.ends:
             for unit in end.app._live_units:
                 self._enqueue_created(end.app, unit.id, integration)
+                self._state.new_on_both_sides.add((end.app.name, unit.id, integration.id))
 
     def remove_relation(self, app1: App | tuple[App, str], app2: App | tuple[App, str]) -> None:
         """Remove a relation between two applications, as ``juju remove-relation`` would.
@@ -2492,6 +2502,9 @@ class Juju:
             self._state.in_scope = {
                 k for k in self._state.in_scope if k[:2] != (app.name, unit_id)
             }
+            self._state.new_on_both_sides = {
+                k for k in self._state.new_on_both_sides if k[:2] != (app.name, unit_id)
+            }
             self._forget_removed_relations()
             if unit_id == app._leader_id:
                 self._elect_leader(app)
@@ -2559,6 +2572,7 @@ class Juju:
                 unit._state = self._with_addresses(
                     app, unit.id, _with_relation(unit._state, self._peer_view(app, endpoint))
                 )
+                self._enter_peer_scope(app, unit, endpoint)
                 return True
             integration = self._state.integrations.get(relation_id) or closing
             if integration is None:
@@ -2568,6 +2582,12 @@ class Juju:
                 unit.id,
                 _with_relation(unit._state, self._relation_view(integration, app)),
             )
+            new_on_both_sides = (app.name, unit.id, relation_id) in self._state.new_on_both_sides
+            self._state.new_on_both_sides.discard((app.name, unit.id, relation_id))
+            if relation_id in self._state.integrations:
+                # A relation removed before this unit's relation-created was
+                # dispatched is never entered (see remove_relation).
+                self._enter_scope(app, unit, integration, new_on_both_sides=new_on_both_sides)
             return True
         if isinstance(view, PeerRelation):
             return self._enter_peer_event(app, unit, event, view)
@@ -2717,54 +2737,71 @@ class Juju:
         self._propagate_app_secrets(app, unit)
         self._propagate_app_status(app, unit)
         self._sync_secrets()
-        if event.name.endswith('_relation_created') and isinstance(event.relation, PeerRelation):
-            self._enter_peer_scope(app, unit, event.relation.endpoint)
-        elif (
-            event.name.endswith('_relation_created')
-            and isinstance(event.relation, Relation)
-            and (integration := self._state.integrations.get(event.relation.id)) is not None
-        ):
-            self._enter_scope(app, unit, integration)
         return dispatch
 
-    def _enter_scope(self, app: App, unit: Unit, integration: _Integration) -> None:
-        """Put a unit in a relation's scope, once its ``relation-created`` has run.
+    def _enter_scope(
+        self, app: App, unit: Unit, integration: _Integration, *, new_on_both_sides: bool = False
+    ) -> None:
+        """Put a unit in a relation's scope, as its ``relation-created`` is dispatched.
 
-        In Juju, a unit enters a relation's scope after its
-        ``relation-created`` hook, and a unit only sees another unit join
-        once both are in scope. So this queues ``relation-joined`` and
+        Juju's uniter enters a relation's scope before it runs
+        ``relation-created`` (``createdRelationsResolver.NextOp`` calls
+        ``SynchronizeScopes``, whose ``joinRelation`` enters scope, and only
+        then returns the hook), and a unit only sees another unit join once
+        both are in scope. So this queues ``relation-joined`` and
         ``relation-changed`` on the entering unit for each remote unit
         already in scope, and on each of those remote units for the
         entering one. A remote unit that isn't in scope yet does the same
         when it enters.
 
-        If the remote application's databag already has data, the entering
-        unit first gets a ``relation-changed`` for it, with no remote unit:
-        Juju's uniter has no version for that application yet, and runs the
-        application change before any joins.
+        The uniter's relation resolver (``nextHookForRelation``) picks a
+        unit's next relation hook from what its remote state watcher has
+        seen: a remote application's data newer than the unit has seen comes
+        before any join, and a join is followed straight away by
+        ``relation-changed`` for the same unit. Where the remote
+        application's data was already there before this unit was given the
+        relation (a unit added to an application that is already related),
+        the entering unit's first relation hook after ``relation-created`` is
+        therefore a ``relation-changed`` with no remote unit.
+
+        Where the relation is new on both sides (``new_on_both_sides``, from
+        :meth:`integrate`), both sides run ``relation-created`` at the same
+        time, and each unit has entered scope before its hook runs. What
+        one side writes in its ``relation-created`` then reaches the other
+        after it has seen that side's units join, as on Juju 3.6.29:
+        ``relation-joined`` and ``relation-changed`` for each remote unit,
+        then ``relation-changed`` for the remote application. That holds
+        whichever side runs first here.
         """
         self._state.in_scope.add((app.name, unit.id, integration.id))
         remote = integration.remote(app).app
         view = _relation_by_id(unit._state, integration.id)
-        if isinstance(view, Relation) and view.remote_app_data:
-            self._enqueue(
-                app,
-                unit.id,
-                _Event(
-                    f'{view.endpoint}_relation_changed',
-                    relation=view,
-                    relation_remote_app_only=True,
-                ),
-                rebind=_Rebind('relation', integration.id),
-            )
+        app_changed = isinstance(view, Relation) and bool(view.remote_app_data)
+        if app_changed and not new_on_both_sides:
+            self._enqueue_app_changed(app, unit, integration)
         for other in remote._live_units:
             if (remote.name, other.id, integration.id) not in self._state.in_scope:
                 continue
             self._enqueue_joined(app, unit, integration, other.id)
             self._enqueue_joined(remote, other, integration, unit.id)
+        if app_changed and new_on_both_sides:
+            self._enqueue_app_changed(app, unit, integration)
+
+    def _enqueue_app_changed(self, app: App, unit: Unit, integration: _Integration) -> None:
+        """Queue ``relation-changed`` for the remote application's data, with no remote unit."""
+        endpoint = integration.local(app).endpoint
+        view = _relation_by_id(unit._state, integration.id) or self._relation_view(
+            integration, app
+        )
+        self._enqueue(
+            app,
+            unit.id,
+            _Event(f'{endpoint}_relation_changed', relation=view, relation_remote_app_only=True),
+            rebind=_Rebind('relation', integration.id),
+        )
 
     def _enter_peer_scope(self, app: App, unit: Unit, endpoint: str) -> None:
-        """Put a unit in its peer relation's scope, once its ``relation-created`` has run.
+        """Put a unit in its peer relation's scope, as its ``relation-created`` is dispatched.
 
         The same rule as :meth:`_enter_scope`: the entering unit sees each
         peer already in scope join, and each of them sees it join, after a
@@ -2862,8 +2899,8 @@ class Juju:
         # The new unit enters its peer relations, and its relations to other
         # applications, right after install, as Juju runs relation-created
         # before the unit starts. It only has each relation in its State from
-        # its relation-created, and enters scope once that has run: then it
-        # sees the other units join, and they see it (see _enter_scope).
+        # its relation-created, and enters scope as that is dispatched: then
+        # it sees the other units join, and they see it (see _enter_scope).
         startup = _startup_events(app, unit_id)
         created = [
             (

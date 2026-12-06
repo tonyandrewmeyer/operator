@@ -284,7 +284,10 @@ def test_a_joining_unit_sees_what_the_remote_unit_wrote_in_relation_created(
     assert seen == ['yes', 'yes', 'yes', 'yes']
 
 
-def test_a_unit_in_error_at_relation_created_never_enters_scope(juju: testing.Juju):
+def test_a_unit_in_error_at_relation_created_is_already_in_scope(juju: testing.Juju):
+    # Juju's uniter enters a relation's scope before it runs relation-created
+    # (SynchronizeScopes, then the hook), so the other side sees the unit
+    # join even though its relation-created failed.
     class Broken(RequirerCharm):
         def __init__(self, framework: ops.Framework):
             super().__init__(framework)
@@ -299,8 +302,8 @@ def test_a_unit_in_error_at_relation_created_never_enters_scope(juju: testing.Ju
     juju.integrate(prov, req)
     with pytest.raises(testing.errors.JujuError):
         juju.settle()
-    assert relation(prov.leader).remote_units_data == {}
-    assert ('requirer', 0, relation(prov.leader).id) not in juju._state.in_scope
+    assert list(relation(prov.leader).remote_units_data) == [0]
+    assert ('requirer', 0, relation(prov.leader).id) in juju._state.in_scope
 
 
 def test_integrate_takes_an_endpoint_where_more_than_one_pair_matches(juju: testing.Juju):

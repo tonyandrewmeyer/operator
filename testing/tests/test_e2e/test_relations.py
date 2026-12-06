@@ -10,7 +10,6 @@ import pytest
 from scenario import Context, PeerRelation, Relation, State, SubordinateRelation
 from scenario.errors import StateValidationError, UncaughtCharmError
 from scenario.state import (
-    _DEFAULT_JUJU_DATABAG,
     RelationBase,
     _next_relation_id,
 )
@@ -476,19 +475,19 @@ def test_relation_events_no_attrs(
 
 def test_relation_default_unit_data_regular():
     relation = Relation('baz')
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
-    assert relation.remote_units_data == {0: _DEFAULT_JUJU_DATABAG}
+    assert relation.local_unit_data == {}
+    assert relation.remote_units_data == {0: {}}
 
 
 def test_relation_default_unit_data_sub():
     relation = SubordinateRelation('baz')
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
-    assert relation.remote_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.local_unit_data == {}
+    assert relation.remote_unit_data == {}
 
 
 def test_relation_default_unit_data_peer():
     relation = PeerRelation('baz')
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.local_unit_data == {}
 
 
 @pytest.mark.parametrize('evt_name', ('broken', 'created'))
@@ -604,6 +603,21 @@ def test_trigger_sub_relation():
     )
 
 
+def test_subordinate_relation_large_remote_unit_id():
+    # Small ints are interned, so an identity comparison only fails above 256.
+    meta = {'name': 'local', 'requires': {'foo': {'interface': 'foo', 'scope': 'container'}}}
+    relation = SubordinateRelation('foo', remote_unit_id=1000, remote_unit_data={'k': 'v'})
+
+    def post_event(charm: ops.CharmBase):
+        rel = charm.model.get_relation('foo')
+        assert rel is not None
+        (unit,) = rel.units
+        assert unit.name == 'remote/1000'
+        assert rel.data[unit]['k'] == 'v'
+
+    trigger(State(relations={relation}), 'update_status', Charm, meta=meta, post_event=post_event)
+
+
 def test_cannot_instantiate_relationbase():
     with pytest.raises(RuntimeError):
         RelationBase('')
@@ -696,11 +710,11 @@ def test_relation_default_values():
     assert relation.endpoint == endpoint
     assert relation.interface == interface
     assert relation.local_app_data == {}
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.local_unit_data == {}
     assert relation.remote_app_name == 'remote'
     assert relation.limit == 1
     assert relation.remote_app_data == {}
-    assert relation.remote_units_data == {0: _DEFAULT_JUJU_DATABAG}
+    assert relation.remote_units_data == {0: {}}
 
 
 def test_subordinate_relation_default_values():
@@ -712,11 +726,11 @@ def test_subordinate_relation_default_values():
     assert relation.endpoint == endpoint
     assert relation.interface == interface
     assert relation.local_app_data == {}
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.local_unit_data == {}
     assert relation.remote_app_name == 'remote'
     assert relation.remote_unit_id == 0
     assert relation.remote_app_data == {}
-    assert relation.remote_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.remote_unit_data == {}
 
 
 def test_peer_relation_default_values():
@@ -728,7 +742,7 @@ def test_peer_relation_default_values():
     assert relation.endpoint == endpoint
     assert relation.interface == interface
     assert relation.local_app_data == {}
-    assert relation.local_unit_data == _DEFAULT_JUJU_DATABAG
+    assert relation.local_unit_data == {}
     assert relation.peers_data == {}
 
 

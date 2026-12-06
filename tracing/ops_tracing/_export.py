@@ -14,14 +14,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import http.client
 import logging
 import pathlib
+import socket
 import ssl
 import threading
 import time
 import urllib.error
 import urllib.request
-from typing import Sequence
+from typing import Any, Sequence
 
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
@@ -30,7 +33,10 @@ from . import _otlp_json
 from ._buffer import Buffer
 
 EXPORT_TIMEOUT: int | float = 1  # seconds
-"""How much time to give OTLP span exporter to push traces to the backend."""
+"""How long each socket operation of a request to the backend may take."""
+
+REQUEST_TIMEOUT: int | float = 2  # seconds
+"""How long a whole request to the backend may take, however the server trickles data."""
 
 SENDOUT_FACTOR: int = 10
 """How many buffered chunks to send out for each incoming chunk."""
@@ -130,17 +136,14 @@ class BufferingSpanExporter(SpanExporter):
             raise ValueError(f'{config.url=} must be an HTTP or HTTPS URL')
         context = self.ssl_context(config.ca) if config.url.startswith('https://') else None
 
+        request = urllib.request.Request(  # ruff: ignore[suspicious-url-open-usage]
+            config.url,
+            data=data,
+            headers={'Content-Type': mime},
+            method='POST',
+        )
         try:
-            with urllib.request.urlopen(  # ruff: ignore[suspicious-url-open-usage]
-                urllib.request.Request(  # ruff: ignore[suspicious-url-open-usage]
-                    config.url,
-                    data=data,
-                    headers={'Content-Type': mime},
-                    method='POST',
-                ),
-                context=context,
-                timeout=EXPORT_TIMEOUT,
-            ):
+            with _open(request, context):
                 pass
         except urllib.error.HTTPError as e:
             with e.fp:
@@ -162,3 +165,128 @@ class BufferingSpanExporter(SpanExporter):
     def force_flush(self, timeout_millis: int = 30000) -> bool:
         """No-op, as the real exporter doesn't buffer."""
         return True
+
+
+def _open(
+    request: urllib.request.Request, context: ssl.SSLContext | None
+) -> http.client.HTTPResponse:
+    """Send the request, giving up once the whole request has taken REQUEST_TIMEOUT.
+
+    ``EXPORT_TIMEOUT`` only bounds each socket operation, so a server that sends a
+    byte every so often could otherwise hold the request open indefinitely, and the
+    dispatch would wait for the batch processor to give up on the export thread.
+    When the time is up, the request's sockets are shut down and this raises an
+    ``OSError`` (``TimeoutError`` if the request otherwise ended cleanly), which
+    keeps the data buffered for a later export.
+    """
+    with _Deadline(REQUEST_TIMEOUT) as deadline:
+        opener = urllib.request.build_opener(
+            _DeadlineHTTPHandler(deadline),
+            _DeadlineHTTPSHandler(deadline, context),
+        )
+        response = opener.open(request, timeout=EXPORT_TIMEOUT)
+        # Shutting down the socket can end a response early but cleanly (for example,
+        # the end of the stream also ends the headers), so check that the response
+        # wasn't cut short.
+        if deadline.expired:
+            response.close()
+            raise TimeoutError(f'Request took longer than {REQUEST_TIMEOUT}s')
+        return response
+
+
+class _Deadline:
+    """Shut down the sockets of a request if it outlasts its time limit."""
+
+    def __init__(self, seconds: float):
+        self._lock = threading.Lock()
+        self._sockets: list[socket.socket] = []
+        self._expired = False
+        self._done = False
+        self._timer = threading.Timer(seconds, self._expire)
+        self._timer.daemon = True
+
+    def __enter__(self) -> _Deadline:
+        self._timer.start()
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self._timer.cancel()
+        with self._lock:
+            self._done = True
+            sockets, self._sockets = self._sockets, []
+        for sock in sockets:
+            sock.close()
+
+    @property
+    def expired(self) -> bool:
+        """Whether the time limit has passed."""
+        with self._lock:
+            return self._expired
+
+    def watch(self, conn: http.client.HTTPConnection) -> None:
+        """Track the sockets that the connection creates."""
+        # HTTPConnection.connect() (which HTTPSConnection.connect() calls before
+        # wrapping the socket in TLS) creates its socket through this attribute.
+        create_connection = conn._create_connection  # type: ignore
+
+        def _create_connection(*args: Any, **kwargs: Any) -> socket.socket:
+            sock = create_connection(*args, **kwargs)
+            self._add(sock)
+            return sock
+
+        conn._create_connection = _create_connection  # type: ignore
+
+    def _add(self, sock: socket.socket) -> None:
+        # Keep a duplicate: wrapping the socket in TLS detaches the original, and
+        # shutdown() acts on the underlying socket, whichever descriptor is used.
+        # This also avoids calling SSLSocket.shutdown() from another thread.
+        dup = sock.dup()
+        with self._lock:
+            if not (self._expired or self._done):
+                self._sockets.append(dup)
+                return
+            expired = self._expired
+        if expired:
+            _shutdown(dup)
+        dup.close()
+
+    def _expire(self) -> None:
+        with self._lock:
+            if self._done:
+                return
+            self._expired = True
+            for sock in self._sockets:
+                _shutdown(sock)
+
+
+def _shutdown(sock: socket.socket) -> None:
+    # An OSError here means the socket is already disconnected.
+    with contextlib.suppress(OSError):
+        sock.shutdown(socket.SHUT_RDWR)
+
+
+class _DeadlineHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, deadline: _Deadline):
+        super().__init__()
+        self._deadline = deadline
+
+    def do_open(self, http_class: type[http.client.HTTPConnection], req, **http_conn_args):  # type: ignore
+        return super().do_open(_watched(http_class, self._deadline), req, **http_conn_args)
+
+
+class _DeadlineHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, deadline: _Deadline, context: ssl.SSLContext | None):
+        super().__init__(context=context)
+        self._deadline = deadline
+
+    def do_open(self, http_class: type[http.client.HTTPConnection], req, **http_conn_args):  # type: ignore
+        return super().do_open(_watched(http_class, self._deadline), req, **http_conn_args)
+
+
+def _watched(http_class: type[http.client.HTTPConnection], deadline: _Deadline):
+    def factory(*args: Any, **kwargs: Any) -> http.client.HTTPConnection:
+        conn = http_class(*args, **kwargs)  # type: ignore
+        deadline.watch(conn)
+        return conn
+
+    return factory

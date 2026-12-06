@@ -14,11 +14,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import email.message
 import io
 import logging
 import pathlib
+import socket
 import ssl
+import threading
+import time
 import urllib.error
 from unittest.mock import ANY, patch
 
@@ -106,7 +110,7 @@ def test_exporter_http_error_log_format(tmp_path: pathlib.Path, caplog: pytest.L
         io.BytesIO(long_body),
     )
 
-    with patch('urllib.request.urlopen', side_effect=http_error), caplog.at_level(
+    with patch('ops_tracing._export._open', side_effect=http_error), caplog.at_level(
         logging.ERROR, logger='ops_tracing._export'
     ):
         exporter.do_export(buffered_id=0, data=b'\x00', mime='application/x-protobuf')
@@ -123,3 +127,46 @@ def test_exporter_http_error_log_format(tmp_path: pathlib.Path, caplog: pytest.L
     # The body must be capped at 1000 bytes to bound log size.
     assert repr(b'x' * 1000) in message
     assert repr(b'x' * 1001) not in message
+
+
+def test_exporter_gives_up_on_a_trickling_collector(tmp_path: pathlib.Path):
+    """A server that keeps sending a byte now and then can't hold an export open."""
+    stop = threading.Event()
+    server = socket.socket()
+    server.bind(('127.0.0.1', 0))
+    server.listen()
+
+    def trickle():
+        conn, _ = server.accept()
+        with conn:
+            conn.recv(65536)
+            conn.sendall(b'HTTP/1.1 200 OK\r\n')
+            # The client hangs up when it gives up, which makes sendall() raise.
+            with contextlib.suppress(OSError):
+                while not stop.wait(0.05):
+                    conn.sendall(b'X-Slow: 1\r\n')
+
+    thread = threading.Thread(target=trickle, daemon=True)
+    thread.start()
+
+    exporter = BufferingSpanExporter(tmp_path / 'buffer')
+    host, port = server.getsockname()
+    exporter.buffer.save_destination(Destination(f'http://{host}:{port}/v1/traces', None))
+    rv = exporter.buffer.pushpop((b'\x00', 'application/x-protobuf'))
+    assert rv
+
+    try:
+        with patch('ops_tracing._export.REQUEST_TIMEOUT', 0.5):
+            start = time.monotonic()
+            exporter.do_export(*rv)
+            elapsed = time.monotonic() - start
+    finally:
+        stop.set()
+        server.close()
+        thread.join(5)
+
+    # Each header arrives well inside EXPORT_TIMEOUT, so only the whole-request
+    # limit can end the request.
+    assert elapsed < 2
+    # The data wasn't sent, so it stays buffered for a later export.
+    assert exporter.buffer.pushpop() is not None

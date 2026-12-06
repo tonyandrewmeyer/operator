@@ -611,7 +611,35 @@ def _replacements(t: _Translator) -> list[tuple[Any, str, Any]]:
         patches.extend((accessor, name, f) for name, f in bound.items() if hasattr(accessor, name))
         if hasattr(accessor, 'symlink'):
             patches.append((accessor, 'symlink', _accessor_symlink(t)))
+    patches.extend(_held_by_glob(patches))
     return patches
+
+
+def _held_by_glob(patches: list[tuple[Any, str, Any]]) -> list[tuple[Any, str, Any]]:
+    """Replacements for the functions that ``glob``'s classes took when ``glob`` was imported.
+
+    Python 3.13's ``glob._StringGlobber``, which ``pathlib`` globs through,
+    holds ``os.scandir`` and ``os.lstat`` as class attributes
+    (``scandir = staticmethod(os.scandir)``), so replacing them on ``os``
+    doesn't reach ``Path.glob()`` or ``Path.rglob()``: they would list the
+    host's directories. Python 3.12 and 3.14 look the functions up on ``os``
+    on each call, and hold nothing that needs this. Any class in ``glob``
+    with a static method that is one of the functions being replaced gets
+    the replacement too, so a later version that does the same is covered.
+    """
+    import glob
+
+    originals = {id(getattr(owner, name)): new for owner, name, new in patches}
+    held: list[tuple[Any, str, Any]] = []
+    for cls in vars(glob).values():
+        if not isinstance(cls, type) or cls.__module__ != glob.__name__:
+            continue
+        for name, attr in vars(cls).items():
+            if isinstance(attr, staticmethod):
+                replacement = originals.get(id(attr.__func__))
+                if replacement is not None:
+                    held.append((cls, name, staticmethod(replacement)))
+    return held
 
 
 def _accessor_symlink(t: _Translator) -> Callable[..., None]:
@@ -619,6 +647,12 @@ def _accessor_symlink(t: _Translator) -> Callable[..., None]:
         t.symlink(a, b, target_is_directory)
 
     return symlink
+
+
+def _saved_attribute(owner: Any, name: str) -> Any:
+    if isinstance(owner, type) and name in vars(owner):
+        return vars(owner)[name]
+    return getattr(owner, name)
 
 
 @contextlib.contextmanager
@@ -632,7 +666,9 @@ def translated(filesystem: UnitFilesystem, allow: Collection[str] = ()) -> Gener
     temp = os.path.join(filesystem.root, 'tmp')
     _makedirs(temp)
     patches = [p for p in _replacements(t) if hasattr(p[0], p[1])]
-    saved = [(owner, name, getattr(owner, name)) for owner, name, _ in patches]
+    # A class attribute is saved as it is in the class, so that a static
+    # method is put back as one.
+    saved = [(owner, name, _saved_attribute(owner, name)) for owner, name, _ in patches]
     saved_tempdir = tempfile.tempdir
     cwd = _getcwd()
     for owner, name, replacement in patches:

@@ -629,7 +629,11 @@ def _held_by_glob(patches: list[tuple[Any, str, Any]]) -> list[tuple[Any, str, A
     """
     import glob
 
-    originals = {id(getattr(owner, name)): new for owner, name, new in patches}
+    # A function this platform doesn't have (Pyodide has no os.link) is
+    # left out, as translated() leaves out its replacement.
+    originals = {
+        id(getattr(owner, name)): new for owner, name, new in patches if hasattr(owner, name)
+    }
     held: list[tuple[Any, str, Any]] = []
     for cls in vars(glob).values():
         if not isinstance(cls, type) or cls.__module__ != glob.__name__:

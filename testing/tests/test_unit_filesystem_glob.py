@@ -49,6 +49,16 @@ def test_path_glob_and_rglob_see_the_units_files(root: pathlib.Path):
     assert list(root.rglob('*.csv')) == [root / 'srv' / 'data' / 'sub' / 'x.csv']
 
 
+def test_a_function_the_platform_lacks_is_left_out(
+    root: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    # Pyodide's os has no link(), and translation must still work there.
+    monkeypatch.delattr(os, 'link')
+    with translated(UnitFilesystem(root)):
+        assert [str(p) for p in pathlib.Path('/srv/data').glob('*.json')] == ['/srv/data/y.json']
+    assert not hasattr(os, 'link')
+
+
 def _held_by_glob_classes() -> list[tuple[type, str]]:
     return [
         (cls, name)

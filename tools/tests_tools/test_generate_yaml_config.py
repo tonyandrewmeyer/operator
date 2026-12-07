@@ -301,10 +301,10 @@ class AliasConfig:
                 port:
                   type: string
                   default: '8080'
-                  description: 'Either a port number or a service name.
+                  description: |-
+                    Either a port number or a service name.
 
-
-                    Juju can''t express a union, so this is a string option.'
+                    Juju can't express a union, so this is a string option.
                 log-level:
                   type: string
                   default: info

@@ -337,20 +337,39 @@ def actions_to_yaml(*classes: type[object]) -> str:
 
 
 class _Dumper(yaml.SafeDumper):
-    """A YAML dumper that writes lists in flow style, such as ``[a, b]``."""
+    """A YAML dumper that lays out the output in the way people write ``charmcraft.yaml``.
+
+    Lists are in flow style, such as ``[a, b]``, and a string that has more
+    than one line is a literal block scalar, so that its lines are the same as
+    in the docstring it came from.
+    """
 
 
 def _represent_list(dumper: yaml.SafeDumper, data: list[object]) -> yaml.Node:
     return dumper.represent_sequence('tag:yaml.org,2002:seq', data, flow_style=True)
 
 
+def _represent_str(dumper: yaml.SafeDumper, data: str) -> yaml.Node:
+    style = '|' if '\n' in data else None
+    return yaml.ScalarNode('tag:yaml.org,2002:str', data, style=style)
+
+
 _Dumper.add_representer(list, _represent_list)
+_Dumper.add_representer(str, _represent_str)
 
 
 def _dump_yaml(data: Mapping[str, Any]) -> str:
     # Keep the order that the class defines its attributes in, rather than
-    # sorting, so that the YAML reads in the same order as the code.
-    return yaml.dump(dict(data), Dumper=_Dumper, sort_keys=False, allow_unicode=True)
+    # sorting, so that the YAML reads in the same order as the code. Don't
+    # wrap long lines, so that a small change to a description is a small
+    # change to the YAML.
+    return yaml.dump(
+        dict(data),
+        Dumper=_Dumper,
+        sort_keys=False,
+        allow_unicode=True,
+        width=float('inf'),
+    )
 
 
 def _fields(cls: type[object]) -> list[tuple[str, str]]:

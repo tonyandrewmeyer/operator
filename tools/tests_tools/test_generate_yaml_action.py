@@ -398,17 +398,17 @@ class AliasAction:
             """\
             actions:
               awkward:
-                description: 'Do something awkward.
+                description: |-
+                  Do something awkward.
 
-
-                  The description has more than one paragraph.'
+                  The description has more than one paragraph.
                 params:
                   target:
                     type: string
-                    description: 'Either a unit number or a unit name.
+                    description: |-
+                      Either a unit number or a unit name.
 
-
-                      JSON Schema can''t express this union here, so this is a string parameter.'
+                      JSON Schema can't express this union here, so this is a string parameter.
                   port:
                     type: string
                     description: A union with a default, which becomes a string.

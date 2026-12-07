@@ -15,13 +15,27 @@
 """Tools for developing Ops charms.
 
 Generate the ``config`` section of ``charmcraft.yaml`` from the Python class
-that a charm loads its config into with :meth:`ops.CharmBase.load_config`.
+that a charm loads its config into with :meth:`ops.CharmBase.load_config`, and
+the ``actions`` section from the classes that it loads action parameters into
+with :meth:`ops.ActionEvent.load_params`.
 """
 
-from ._generate_yaml import OptionDict, config_to_juju_schema, config_to_yaml
+from ._generate_yaml import (
+    ActionDict,
+    OptionDict,
+    ParamDict,
+    action_to_juju_schema,
+    actions_to_yaml,
+    config_to_juju_schema,
+    config_to_yaml,
+)
 
 __all__ = [
+    'ActionDict',
     'OptionDict',
+    'ParamDict',
+    'action_to_juju_schema',
+    'actions_to_yaml',
     'config_to_juju_schema',
     'config_to_yaml',
 ]

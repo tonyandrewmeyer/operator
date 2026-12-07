@@ -41,6 +41,21 @@ class LongConfig:
     """A line that ends with a space \nhas to be quoted instead."""
 
 
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class LongAction:
+    """Do something that needs a long description, which goes well past eighty columns."""
+
+    first_parameter_name: str
+    second_parameter_name: str
+    third_parameter_name: str
+    fourth_parameter_name: str
+    choice: str = 'a'
+    """The choice to make.
+
+    Choose carefully.
+    """
+
+
 def test_config_yaml_layout():
     generated = ops_tools.config_to_yaml(LongConfig)
     assert generated == textwrap.dedent("""\
@@ -66,3 +81,31 @@ def test_config_yaml_layout():
               description: "A line that ends with a space \\nhas to be quoted instead."
         """)  # ruff: ignore[line-too-long]
     assert yaml.safe_load(generated) == {'config': ops_tools.config_to_juju_schema(LongConfig)}
+
+
+def test_actions_yaml_layout():
+    generated = ops_tools.actions_to_yaml(LongAction)
+    assert generated == textwrap.dedent("""\
+        actions:
+          long:
+            description: Do something that needs a long description, which goes well past eighty columns.
+            params:
+              first-parameter-name:
+                type: string
+              second-parameter-name:
+                type: string
+              third-parameter-name:
+                type: string
+              fourth-parameter-name:
+                type: string
+              choice:
+                type: string
+                description: |-
+                  The choice to make.
+
+                  Choose carefully.
+                default: a
+            required: [first-parameter-name, second-parameter-name, third-parameter-name, fourth-parameter-name]
+            additionalProperties: false
+        """)  # ruff: ignore[line-too-long]
+    assert yaml.safe_load(generated) == {'actions': ops_tools.action_to_juju_schema(LongAction)}

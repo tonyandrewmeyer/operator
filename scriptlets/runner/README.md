@@ -177,7 +177,9 @@ built from it reports. `check-juju-copy.sh` checks all three.
   Juju would refuse at add-charm: hooks or dispatch beside scriptlets,
   scriptlets without `unitless: true` in the metadata or the reverse, an
   empty source file; also a top-level `unitless` in `assumes`, which Juju
-  no longer provides, so the charm wouldn't deploy), `invalid_input`,
+  no longer provides, so the charm wouldn't deploy, and a charm without a
+  `metadata.yaml`, since Charmcraft doesn't accept `unitless` in
+  `charmcraft.yaml`), `invalid_input`,
   `interpreter_panic` (a panic inside starform/Starlark, recovered; Juju
   wouldn't recover it) and `internal`. starform names compiled files
   `cached-<hash>.star`; `message`, `backtrace` and `position` map those back

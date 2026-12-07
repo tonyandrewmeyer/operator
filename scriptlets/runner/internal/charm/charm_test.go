@@ -39,7 +39,7 @@ const meta = "unitless: true\nassumes:\n  - virtual-charm >= 1.0\n"
 func TestSelectionRules(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, map[string]string{
-		"charmcraft.yaml":            meta,
+		"metadata.yaml":              meta,
 		"scriptlets/zeta.star":       "z = 1\n",
 		"scriptlets/alpha.star":      "a = 1\n",
 		"scriptlets/lib/b_mod.star":  "b = 1\n",
@@ -124,7 +124,7 @@ func TestCharmChecks(t *testing.T) {
 		files map[string]string
 		err   string
 	}{
-		{"ok", map[string]string{"charmcraft.yaml": meta, "scriptlets/a.star": "a = 1\n"}, ""},
+		{"ok", map[string]string{"metadata.yaml": meta, "scriptlets/a.star": "a = 1\n"}, ""},
 		{"metadata wins", map[string]string{"metadata.yaml": meta, "charmcraft.yaml": "type: charm\n", "scriptlets/a.star": "x = 1\n"}, ""},
 		{"no assumes", map[string]string{"metadata.yaml": "unitless: true\n", "scriptlets/a.star": "x = 1\n"}, ""},
 		{"YAML 1.1 bool", map[string]string{"metadata.yaml": "unitless: yes\n", "scriptlets/a.star": "x = 1\n"}, ""},
@@ -135,10 +135,14 @@ func TestCharmChecks(t *testing.T) {
 		{"old assumes only", map[string]string{"metadata.yaml": "assumes:\n  - unitless\n", "scriptlets/a.star": "x = 1\n"}, "no longer reads assumes: [unitless]"},
 		{"old assumes kept", map[string]string{"metadata.yaml": "unitless: true\nassumes:\n  - unitless\n", "scriptlets/a.star": "x = 1\n"}, "Juju no longer provides"},
 		{"unitless in any-of is not checked", map[string]string{"metadata.yaml": "unitless: true\nassumes:\n  - any-of:\n    - unitless\n    - virtual-charm\n", "scriptlets/a.star": "x = 1\n"}, ""},
-		{"hooks", map[string]string{"charmcraft.yaml": meta, "scriptlets/a.star": "x = 1\n", "hooks/install": "#!/bin/sh\n"}, "alongside hooks"},
-		{"dispatch", map[string]string{"charmcraft.yaml": meta, "scriptlets/a.star": "x = 1\n", "dispatch": "#!/bin/sh\n"}, "alongside hooks"},
-		{"no scriptlets", map[string]string{"charmcraft.yaml": meta, "scriptlets/a.txt": "x"}, "sets unitless: true but has no scriptlets"},
+		{"hooks", map[string]string{"metadata.yaml": meta, "scriptlets/a.star": "x = 1\n", "hooks/install": "#!/bin/sh\n"}, "alongside hooks"},
+		{"dispatch", map[string]string{"metadata.yaml": meta, "scriptlets/a.star": "x = 1\n", "dispatch": "#!/bin/sh\n"}, "alongside hooks"},
+		{"no scriptlets", map[string]string{"metadata.yaml": meta, "scriptlets/a.txt": "x"}, "sets unitless: true but has no scriptlets"},
 		{"no metadata", map[string]string{"scriptlets/a.star": "x = 1\n"}, "no metadata.yaml"},
+		// Charmcraft rejects unitless in charmcraft.yaml, so it isn't read from there.
+		{"unitless in charmcraft.yaml", map[string]string{"charmcraft.yaml": meta, "scriptlets/a.star": "x = 1\n"}, "unitless: true goes in a metadata.yaml next to charmcraft.yaml"},
+		{"no metadata, no scriptlets", map[string]string{"charmcraft.yaml": "type: charm\n", "scriptlets/a.txt": "x"}, "no metadata.yaml"},
+		{"old assumes in charmcraft.yaml", map[string]string{"charmcraft.yaml": "assumes:\n  - unitless\n", "scriptlets/a.star": "x = 1\n"}, "charmcraft.yaml has unitless in assumes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -161,6 +165,48 @@ func TestCharmChecks(t *testing.T) {
 				t.Fatalf("with checks skipped: %v", err)
 			}
 		})
+	}
+}
+
+// The whole message for a source tree with only charmcraft.yaml, since it's
+// what tells the author where unitless goes.
+func TestNoMetadataMessage(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{"charmcraft.yaml": "type: charm\n" + meta, "scriptlets/a.star": "x = 1\n"})
+	_, err := Load(root, true)
+	want := "charm has no metadata.yaml: unitless: true goes in a metadata.yaml next to charmcraft.yaml, " +
+		"because Charmcraft doesn't accept a unitless key in charmcraft.yaml (use --skip-charm-checks to run anyway)"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+
+	write(t, root, map[string]string{"charmcraft.yaml": "type: charm\nassumes:\n  - unitless\n"})
+	_, err = Load(root, true)
+	want += "; charmcraft.yaml has unitless in assumes, which Juju no longer reads: remove it, since unitless: true replaces it"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+}
+
+// A packed charm always has metadata.yaml, but an archive without one is
+// still rejected rather than read as not unitless.
+func TestArchiveWithoutMetadata(t *testing.T) {
+	zpath := filepath.Join(t.TempDir(), "x.charm")
+	f, err := os.Create(zpath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, _ := zw.Create("scriptlets/a.star")
+	w.Write([]byte("a = 1\n"))
+	zw.Close()
+	f.Close()
+	_, err = Load(zpath, true)
+	if err == nil || !strings.Contains(err.Error(), "charm archive has no metadata.yaml") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := Load(zpath, false); err != nil {
+		t.Fatalf("with checks skipped: %v", err)
 	}
 }
 

@@ -81,6 +81,12 @@ class Context:
     ) -> Context:
         """Start a runner for the charm at ``path`` (a directory or a ``.charm`` file).
 
+        The charm needs a ``metadata.yaml`` that sets ``unitless: true``, next
+        to ``charmcraft.yaml`` in a source tree, because Charmcraft doesn't
+        accept a ``unitless`` key in ``charmcraft.yaml``. Without it,
+        :class:`InvalidCharmError` is raised, unless ``skip_charm_checks`` is
+        true.
+
         The charm is loaded straight away, so a load error (a syntax error,
         a bad ``load()``, an ``init()`` that fails) is raised here, as Juju
         would fail to start the application's runner.

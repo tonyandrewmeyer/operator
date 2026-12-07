@@ -20,6 +20,12 @@
 //     add-charm checks, since it's what every charm written for the old
 //     rules does.
 //
+// A source tree needs a metadata.yaml. Charmcraft doesn't accept a top-level
+// unitless key in charmcraft.yaml (craft-application's project model forbids
+// unknown keys), and the metadata.yaml it generates from charmcraft.yaml
+// can't carry one, so a charm can only set unitless: true in a project
+// metadata.yaml, which Charmcraft copies into the packed charm unchanged.
+//
 // starform then skips any source whose path doesn't end in ".star" and
 // rejects invalid load paths when the sources are loaded; that happens in
 // the runner, not here, so that the error is starform's own.
@@ -54,9 +60,6 @@ type Source struct {
 type Charm struct {
 	Root    string
 	Sources []Source
-	// MetadataFile is the file unitless and assumes were read from, or "" if
-	// none.
-	MetadataFile string
 }
 
 // InvalidError is a charm that Juju would refuse at add-charm time.
@@ -73,10 +76,12 @@ func Load(root string, check bool) (*Charm, error) {
 		return nil, err
 	}
 	var (
-		ch           *Charm
-		hasHooks     bool
-		meta         []byte
-		metadataFile string
+		ch       *Charm
+		hasHooks bool
+		meta     []byte
+		// charmcraft is charmcraft.yaml in a source tree without a
+		// metadata.yaml. It's only read for the stale assumes hint.
+		charmcraft []byte
 	)
 	if info.IsDir() {
 		ch, err = loadDir(root)
@@ -84,24 +89,17 @@ func Load(root string, check bool) (*Charm, error) {
 			return nil, err
 		}
 		hasHooks = exists(filepath.Join(root, "hooks"), true) || exists(filepath.Join(root, "dispatch"), false)
-		// A packed charm always has metadata.yaml (charmcraft generates it
-		// from charmcraft.yaml); a source tree may only have charmcraft.yaml.
-		for _, name := range []string{"metadata.yaml", "charmcraft.yaml"} {
-			if b, err := os.ReadFile(filepath.Join(root, name)); err == nil {
-				meta, metadataFile = b, name
-				break
-			}
+		if b, err := os.ReadFile(filepath.Join(root, "metadata.yaml")); err == nil {
+			meta = b
+		} else if b, err := os.ReadFile(filepath.Join(root, "charmcraft.yaml")); err == nil {
+			charmcraft = b
 		}
 	} else {
 		ch, hasHooks, meta, err = loadArchive(root)
 		if err != nil {
 			return nil, err
 		}
-		if meta != nil {
-			metadataFile = "metadata.yaml"
-		}
 	}
-	ch.MetadataFile = metadataFile
 	if !check {
 		return ch, nil
 	}
@@ -111,11 +109,11 @@ func Load(root string, check bool) (*Charm, error) {
 		return nil, &InvalidError{"charm has scriptlets alongside hooks or a dispatch file"}
 	}
 	if meta == nil {
-		return nil, &InvalidError{"charm has no metadata.yaml or charmcraft.yaml, so unitless can't be checked (use --skip-charm-checks to run anyway)"}
+		return nil, &InvalidError{noMetadataMessage(info.IsDir(), charmcraft)}
 	}
 	unitless, assumesUnitless, err := readMeta(meta)
 	if err != nil {
-		return nil, &InvalidError{fmt.Sprintf("reading %s: %v", metadataFile, err)}
+		return nil, &InvalidError{fmt.Sprintf("reading metadata.yaml: %v", err)}
 	}
 	if hasScriptlets && !unitless {
 		msg := "charm has scriptlets but does not set unitless: true"
@@ -131,6 +129,24 @@ func Load(root string, check bool) (*Charm, error) {
 		return nil, &InvalidError{`charm assumes unitless, which Juju no longer provides, so deploying it fails with "charm requires feature \"unitless\" but model does not support it" (remove it from assumes; unitless: true replaces it)`}
 	}
 	return ch, nil
+}
+
+// noMetadataMessage explains that a charm without a metadata.yaml can't set
+// unitless: true. If the charm is a source tree whose charmcraft.yaml still
+// has unitless in assumes, the message also says that Juju no longer reads
+// that.
+func noMetadataMessage(isDir bool, charmcraft []byte) string {
+	if !isDir {
+		return "charm archive has no metadata.yaml, so unitless can't be checked (use --skip-charm-checks to run anyway)"
+	}
+	msg := "charm has no metadata.yaml: unitless: true goes in a metadata.yaml next to charmcraft.yaml, " +
+		"because Charmcraft doesn't accept a unitless key in charmcraft.yaml (use --skip-charm-checks to run anyway)"
+	// Only assumes is read here. A charmcraft.yaml that isn't valid YAML
+	// gets no hint, since Charmcraft reports that itself.
+	if _, assumesUnitless, _ := readMeta(charmcraft); assumesUnitless {
+		msg += "; charmcraft.yaml has unitless in assumes, which Juju no longer reads: remove it, since unitless: true replaces it"
+	}
+	return msg
 }
 
 func exists(p string, dir bool) bool {

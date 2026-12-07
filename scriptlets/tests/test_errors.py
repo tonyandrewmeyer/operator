@@ -181,6 +181,21 @@ def test_charm_invalid(tmp_path: pathlib.Path):
         assert ctx.run_raw('config_changed').ok
 
 
+def test_charm_invalid_without_metadata_yaml(tmp_path: pathlib.Path):
+    # A source tree with unitless in charmcraft.yaml, which Charmcraft rejects.
+    root = write_charm(tmp_path, handler('    pass'), unitless=False)
+    (root / 'charmcraft.yaml').write_text('type: charm\nunitless: true\n')
+    with pytest.raises(InvalidCharmError) as exc:
+        Context.from_charm(root)
+    assert exc.value.phase == 'charm'
+    # The runner's message, unchanged.
+    assert exc.value.message == (
+        'charm has no metadata.yaml: unitless: true goes in a metadata.yaml next to '
+        "charmcraft.yaml, because Charmcraft doesn't accept a unitless key in "
+        'charmcraft.yaml (use --skip-charm-checks to run anyway)'
+    )
+
+
 def test_charm_invalid_empty_source(tmp_path: pathlib.Path):
     root = write_charm(tmp_path, {'scriptlets/hook.star': 'x = 1\n', 'scriptlets/empty.star': ''})
     with pytest.raises(InvalidCharmError, match='empty scriptlet source') as exc:

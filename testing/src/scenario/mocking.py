@@ -13,12 +13,13 @@ import copy
 import datetime
 import errno
 import functools
+import heapq
 import inspect
 import io
 import shlex
 import shutil
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -84,6 +85,27 @@ logger = scenario_logger.getChild('mocking')
 def _rfc3339_now() -> str:
     """An RFC3339 timestamp for the current time, for synthesised Pebble task logs."""
     return datetime.datetime.now(tz=datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _pebble_task(
+    name: str,
+    kind: str,
+    status: str,
+    spawn_time: datetime.datetime,
+    ready_time: datetime.datetime,
+    log: list[str] | None = None,
+) -> pebble.Task:
+    """A single-service task for a synthesised start, stop or restart change."""
+    return pebble.Task(
+        id=pebble.TaskID(str(uuid.uuid4())),
+        kind=kind,
+        summary=f'{kind.capitalize()} service "{name}"',
+        status=status,
+        log=log or [],
+        progress=pebble.TaskProgress(label='', done=1, total=1),
+        spawn_time=spawn_time,
+        ready_time=ready_time,
+    )
 
 
 class _MockExecProcess:
@@ -1047,6 +1069,58 @@ class _MockPebbleClient(_TestingPebbleClient):
             return self._start_with_behaviours(services, skip_running=True)
         return super().start_services(services, timeout=timeout, delay=delay)
 
+    def stop_services(
+        self,
+        services: list[str],
+        timeout: float = 30.0,
+        delay: float = 0.1,
+    ) -> pebble.ChangeID:
+        """Stop the named services, in Pebble's stop order.
+
+        There's no declared outcome for stopping a service, so this always
+        succeeds for every service in the plan, as it does in Pebble. The
+        change has one ``stop`` task per service, in the reverse of the
+        ``before``/``after`` order.
+        """
+        if isinstance(services, str):
+            raise TypeError(f'stop_services should take a list of names, not just "{services}"')
+        if not services:
+            raise self._api_error(400, 'must specify services for start action')
+        self._check_connection()
+
+        known_services = self._render_services()
+        for name in services:
+            if name not in known_services:
+                raise self._api_error(400, f'cannot stop services: service {name} does not exist')
+
+        ordered = self._service_dependency_order(services, known_services, reverse=True)
+
+        spawn_time = datetime.datetime.now(tz=datetime.timezone.utc)
+        ready_time = spawn_time + datetime.timedelta(milliseconds=10)
+        tasks: list[pebble.Task] = []
+        for name in ordered:
+            self._service_status[name] = pebble.ServiceStatus.INACTIVE
+            tasks.append(_pebble_task(name, 'stop', 'Done', spawn_time, ready_time))
+
+        # As with start and restart, the summary leads with the first name the
+        # caller asked for, not the first task.
+        summary = f'Stop service "{services[0]}"'
+        if len(ordered) > 1:
+            summary += f' and {len(ordered) - 1} more'
+        change = pebble.Change(
+            id=pebble.ChangeID(str(uuid.uuid4())),
+            kind='stop',
+            summary=summary,
+            status='Done',
+            tasks=tasks,
+            ready=True,
+            err=None,
+            spawn_time=spawn_time,
+            ready_time=ready_time,
+        )
+        self._changes[change.id] = change
+        return change.id
+
     def restart_services(
         self,
         services: list[str],
@@ -1096,6 +1170,71 @@ class _MockPebbleClient(_TestingPebbleClient):
                 return True
         return False
 
+    def _service_dependency_order(
+        self,
+        names: Iterable[str],
+        known_services: Mapping[str, pebble.Service],
+        *,
+        reverse: bool = False,
+    ) -> list[str]:
+        """Order ``names`` the way Pebble orders the tasks in a start or stop change.
+
+        This is a topological sort over the ``before`` and ``after``
+        dependencies among ``names``. Whenever more than one service is free
+        to go next, the alphabetically first one goes, which is the tie-break
+        Pebble uses.
+
+        With ``reverse=True``, this gives the stop order: every ``before`` and
+        ``after`` edge points the other way, so a service that starts after
+        another stops before it. That isn't the same as reversing the start
+        order, because the alphabetical tie-break still applies.
+
+        A ``before`` or ``after`` that names a service outside ``names`` is
+        ignored: this only orders the services it's given.
+        """
+        pending = set(names)
+        successors: dict[str, set[str]] = {name: set() for name in pending}
+        in_degree: dict[str, int] = dict.fromkeys(pending, 0)
+
+        def add_edge(first: str, second: str) -> None:
+            # The first service goes ahead of the second.
+            if second not in successors[first]:
+                successors[first].add(second)
+                in_degree[second] += 1
+
+        for name in pending:
+            service = known_services[name]
+            for other in service.before:
+                if other in pending:
+                    if reverse:
+                        add_edge(other, name)
+                    else:
+                        add_edge(name, other)
+            for other in service.after:
+                if other in pending:
+                    if reverse:
+                        add_edge(name, other)
+                    else:
+                        add_edge(other, name)
+
+        ready = [name for name, degree in in_degree.items() if degree == 0]
+        heapq.heapify(ready)
+        ordered: list[str] = []
+        while ready:
+            name = heapq.heappop(ready)
+            ordered.append(name)
+            for successor in sorted(successors[name]):
+                in_degree[successor] -= 1
+                if in_degree[successor] == 0:
+                    heapq.heappush(ready, successor)
+
+        if len(ordered) < len(pending):
+            # The services form a before/after loop. Pebble rejects a plan
+            # like that, so fall back to alphabetical order for whatever is
+            # left rather than lose those services.
+            ordered.extend(sorted(pending.difference(ordered)))
+        return ordered
+
     def _start_with_behaviours(
         self, services: list[str], kind: str = 'start', *, skip_running: bool = False
     ) -> NoReturn:
@@ -1129,10 +1268,7 @@ class _MockPebbleClient(_TestingPebbleClient):
             if name not in known_services:
                 raise self._api_error(400, f'cannot start services: service {name} does not exist')
 
-        # Pebble's task list is always alphabetical, regardless of entry
-        # point -- plan.go's tarjanSort stabilises Go's randomised map
-        # iteration with sort.Strings.
-        ordered = sorted(services)
+        ordered = self._service_dependency_order(services, known_services)
         to_start = set(self._not_running(services)) if skip_running else set(services)
 
         failing: list[tuple[str, ServiceBehaviour]] = []
@@ -1153,53 +1289,46 @@ class _MockPebbleClient(_TestingPebbleClient):
         spawn_time = datetime.datetime.now(tz=datetime.timezone.utc)
         ready_time = spawn_time + datetime.timedelta(milliseconds=10)
 
-        def _task(name: str, task_kind: str, status: str, log: list[str] | None = None):
-            verb = task_kind.capitalize()
-            return pebble.Task(
-                id=pebble.TaskID(str(uuid.uuid4())),
-                kind=task_kind,
-                summary=f'{verb} service "{name}"',
-                status=status,
-                log=log or [],
-                progress=pebble.TaskProgress(label='', done=1, total=1),
-                spawn_time=spawn_time,
-                ready_time=ready_time,
-            )
-
         failing_by_name = dict(failing)
 
         # A restart change carries every "stop" task before any "start" task
         # -- real Pebble builds the two task sets independently (a StopOrder
         # pass, then a StartOrder pass) and concatenates them, rather than
-        # interleaving stop/start per service.
+        # interleaving stop/start per service. The stop pass uses the stop
+        # order, which isn't the start order reversed.
         if kind == 'restart':
-            for name in ordered:
-                tasks.append(_task(name, 'stop', 'Done'))
+            stop_ordered = self._service_dependency_order(services, known_services, reverse=True)
+            for name in stop_ordered:
+                tasks.append(_pebble_task(name, 'stop', 'Done', spawn_time, ready_time))
 
         for name in ordered:
             behaviour = failing_by_name.get(name)
             if behaviour is None:
                 # Pebble emits a Done task for services that did start, or
                 # were already running, not only for the failures.
-                tasks.append(_task(name, 'start', 'Done'))
+                tasks.append(_pebble_task(name, 'start', 'Done', spawn_time, ready_time))
                 continue
             reason, status, log = self._service_failure_detail(known_services[name], behaviour)
             self._service_status[name] = status
             if self._triggers_shutdown(known_services[name], behaviour):
                 shuts_down = True
             bullets.append(f'- Start service "{name}" ({reason})')
-            tasks.append(_task(name, 'start', 'Error', log))
+            tasks.append(_pebble_task(name, 'start', 'Error', spawn_time, ready_time, log))
 
         err = 'cannot perform the following tasks:\n' + '\n'.join(bullets)
         # The summary counts every *requested* service, not only the failing
-        # ones, and quotes the name. Its leading name, though,
-        # depends on the entry point: real Pebble's start/restart handler
-        # uses the client's request order verbatim (payload.Services[0] in
-        # api_services.go), while autostart/replan reassign payload.Services
-        # to an alphabetically-sorted list before building the summary. So
-        # start/restart lead with the caller's first-requested name and
-        # autostart/replan lead with the alphabetically first affected name.
-        leading = services[0] if kind in ('start', 'restart') else ordered[0]
+        # ones, and quotes the name. Its leading name depends on the entry
+        # point. Pebble's start and restart use the caller's first-requested
+        # name. Autostart uses the first service in start order, which is the
+        # first task. Replan sorts the names alphabetically before building
+        # the summary, so it leads with the alphabetically first name, even
+        # when before/after puts another service's task first.
+        if kind in ('start', 'restart'):
+            leading = services[0]
+        elif kind == 'autostart':
+            leading = ordered[0]
+        else:
+            leading = min(ordered)
         summary = f'{kind.capitalize()} service "{leading}"'
         if len(ordered) > 1:
             summary += f' and {len(ordered) - 1} more'

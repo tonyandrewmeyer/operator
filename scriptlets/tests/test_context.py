@@ -158,6 +158,21 @@ def test_measure_per_context():
         assert not ctx.run_raw(*event_file('relation_changed_100'), measure=False).measured
 
 
+def test_juju_test_charm():
+    # The charm Juju uses in its own tests, as in the spec's example.
+    with Context.from_charm(TESTDATA / 'juju_unitless', measure=True) as ctx:
+        out = ctx.run_raw('config_changed')
+        assert out.intents == [
+            Intent('set-status', {'status': 'active', 'message': 'config changed'})
+        ]
+        assert out.logs == ['config changed', 'hello from other_file']
+        assert out.log_entries[1].path == 'status.star'
+        assert out.steps == 54
+        assert out.load_steps == 53
+        assert ctx.run_raw('relation_changed').observed
+        assert not ctx.run_raw('update_status').observed
+
+
 def test_unobserved_measures_zero(set_status: Context):
     out = set_status.run_raw('relation_broken', measure=True)
     assert out.steps == 0

@@ -14,6 +14,9 @@ The execution path is Juju's own code: `internal/scriptlet/`,
 packages rewritten (to small stand-ins in `internal/errors`,
 `internal/coreerrors`, `internal/coreapplication`, `internal/corecharm`,
 `internal/corelife` and `internal/corestatus`).
+`testdata/juju_unitless/` is a copy, unchanged, of the charm Juju uses in its
+own tests (`testcharms/charms/unitless/`), and `TestJujuTestCharm` checks
+what the runner reports for it.
 `scripts/check-juju-copy.sh /path/to/juju [ref]` diffs them, and the
 starform/starlark pins, against a Juju checkout.
 
@@ -22,10 +25,10 @@ starform/starlark pins, against a Juju checkout.
 The runner is licensed under the GNU Affero General Public License v3.0
 only (`AGPL-3.0-only`); the full text is in `LICENSE`. Unlike the rest of
 this repository, which is Apache-2.0, because the runner contains Juju's
-code: `internal/scriptlet/`, `internal/unitless/` and
-`internal/domainunitless/` are copies of files from [juju/juju](https://github.com/juju/juju) (AGPLv3), taken at the
+code: `internal/scriptlet/`, `internal/unitless/`,
+`internal/domainunitless/` and `testdata/juju_unitless/` are copies of files from [juju/juju](https://github.com/juju/juju) (AGPLv3), taken at the
 commit recorded as `JujuCommit` in `main.go` and named at the top of each
-copied file, and `runner version` reports that commit.
+copied Go file, and `runner version` reports that commit.
 
 The `ops-testing-scriptlets` wheels bundle the compiled runner as a
 separate program that the Python package starts and talks to over pipes, so
@@ -112,7 +115,7 @@ logs and budgets. `error` is as for a run, in phase `charm` or `load`.
 `ok`):
 
 ```json
-{"protocol": 1, "juju_commit": "dd67e2c9103e05728f92aa95f05e34ba7a091b95",
+{"protocol": 1, "juju_commit": "28aeff9d70747e39d25a14b076ebd5c508bc7cdb",
  "juju_tag": null, "juju_version": "4.2-beta1",
  "starform": "v0.0.0-20260521120235-5b4249f3efd2",
  "starlark": "v0.0.0-20250127110116-8c33ed2b410b", "go": "go1.26.0"}
@@ -120,7 +123,7 @@ logs and budgets. `error` is as for a run, in phase `charm` or `load`.
 
 `juju_commit` is the `juju/juju` commit the copied files came from,
 `juju_tag` the release tag at that commit (null while the commit isn't in a
-release: no tag contains `dd67e2c` yet), and `juju_version` the version in
+release: no tag contains `28aeff9` yet), and `juju_version` the version in
 Juju's `core/version/version.go` at the commit, which is what a controller
 built from it reports. `check-juju-copy.sh` checks all three.
 

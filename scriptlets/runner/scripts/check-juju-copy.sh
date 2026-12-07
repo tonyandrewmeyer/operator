@@ -38,6 +38,21 @@ for f in executor scriptlet environment; do
     check "internal/worker/unitless/$f.go" "internal/unitless/$f.go"
 done
 check domain/unitless/types.go internal/domainunitless/types.go
+# Juju's own test charm is copied as it is, with no header, so that its line
+# numbers (which the tests assert) stay the same.
+for f in charmcraft.yaml manifest.yaml metadata.yaml scriptlets/hook.star scriptlets/status.star; do
+    if git -C "$juju" show "$ref:testcharms/charms/unitless/$f" | diff -u - "$here/testdata/juju_unitless/$f" >/dev/null; then
+        echo "same: testcharms/charms/unitless/$f"
+    else
+        echo "DIFFERS: testcharms/charms/unitless/$f"
+        git -C "$juju" show "$ref:testcharms/charms/unitless/$f" | diff -u - "$here/testdata/juju_unitless/$f" || true
+        status=1
+    fi
+done
+theirs=$(git -C "$juju" ls-tree -r --name-only "$ref" testcharms/charms/unitless/ | sed 's#^testcharms/charms/unitless/##' | sort)
+ours=$(cd "$here/testdata/juju_unitless" && find . -type f | sed 's#^\./##' | sort)
+if [ "$theirs" = "$ours" ]; then echo "same: testcharms/charms/unitless file list"
+else echo "DIFFERS: testcharms/charms/unitless file list: juju=$(echo $theirs) runner=$(echo $ours)"; status=1; fi
 # Juju's pins must match go.mod.
 for mod in github.com/canonical/starform github.com/canonical/starlark; do
     theirs=$(git -C "$juju" show "$ref:go.mod" | awk -v m="$mod" '$1 == m {print $2}')

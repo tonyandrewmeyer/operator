@@ -2,7 +2,7 @@
 // directory or a packed .charm archive, using the rules Juju applies when it
 // reads a charm archive and validates it on add-charm.
 //
-// Juju references (juju/juju main at dd67e2c9103e):
+// Juju references (juju/juju main at 28aeff9d7074):
 //   - domain/deployment/charm/charmarchive.go, readScriptletSources: every
 //     archive member under "scriptlets/" whose path.Ext is ".star" and that is
 //     not a directory or a symlink, sorted by member name, with the

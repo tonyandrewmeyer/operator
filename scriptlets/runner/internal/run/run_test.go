@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -550,5 +551,46 @@ func TestLoadErrors(t *testing.T) {
 	res = New().Load(context.Background(), filepath.Join(t.TempDir(), "missing"), Options{})
 	if res.Error == nil || res.Error.Kind != "invalid_input" || res.Error.Phase != "charm" {
 		t.Fatalf("missing charm = %+v", res.Error)
+	}
+}
+
+// --- Juju's own test charm --------------------------------------------------
+
+// testdata/juju_unitless is a copy of the unitless charm Juju uses in its own
+// tests (testcharms/charms/unitless), which check-juju-copy.sh keeps in step
+// with the recorded commit. Steps are exact on every platform, so they're
+// asserted exactly; allocations are starlark's estimate, so they're not.
+func TestJujuTestCharm(t *testing.T) {
+	root := filepath.Join(testdata, "juju_unitless")
+	res := runEvent(t, root, event(t, "config_changed", `{}`), Options{})
+	if !res.OK || !res.Observed {
+		t.Fatalf("ok = %v, observed = %v, error = %+v", res.OK, res.Observed, res.Error)
+	}
+	want := []Intent{{Type: "set-status", Args: map[string]any{"status": "active", "message": "config changed"}}}
+	if !reflect.DeepEqual(res.Intents, want) {
+		t.Fatalf("intents = %+v", res.Intents)
+	}
+	var logs []string
+	for _, l := range res.Logs {
+		logs = append(logs, fmt.Sprintf("%s:%d %s", l.Path, l.Line, l.Message))
+	}
+	if wantLogs := []string{"hook.star:10 config changed", "status.star:2 hello from other_file"}; !reflect.DeepEqual(logs, wantLogs) {
+		t.Fatalf("logs = %q", logs)
+	}
+	if res.Steps.Used == nil || *res.Steps.Used != 54 {
+		t.Fatalf("event steps = %v, want 54", res.Steps.Used)
+	}
+	if res.Load.Steps.Used == nil || *res.Load.Steps.Used != 53 {
+		t.Fatalf("load steps = %v, want 53", res.Load.Steps.Used)
+	}
+
+	for name, observed := range map[string]bool{"relation_created": true, "relation_changed": true, "relation_broken": true, "update_status": false} {
+		res := runEvent(t, root, event(t, name, `{}`), noMeasure())
+		if !res.OK || res.Observed != observed {
+			t.Fatalf("%s: ok = %v, observed = %v, error = %+v", name, res.OK, res.Observed, res.Error)
+		}
+		if len(res.Intents) != 0 {
+			t.Fatalf("%s: intents = %+v", name, res.Intents)
+		}
 	}
 }

@@ -24,8 +24,9 @@ import (
 )
 
 // JujuCommit is the juju/juju commit the files in internal/scriptlet,
-// internal/unitless and internal/domainunitless were copied from.
-const JujuCommit = "dd67e2c9103e05728f92aa95f05e34ba7a091b95"
+// internal/unitless, internal/domainunitless and testdata/juju_unitless were
+// copied from.
+const JujuCommit = "28aeff9d70747e39d25a14b076ebd5c508bc7cdb"
 
 // JujuTag is the juju/juju release tag that JujuCommit is, or "" when the
 // commit isn't in any release yet (reported as null).

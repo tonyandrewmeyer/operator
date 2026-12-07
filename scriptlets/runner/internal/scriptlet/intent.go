@@ -1,4 +1,4 @@
-// Code copied from juju/juju internal/scriptlet/intent.go at commit dd67e2c9103e05728f92aa95f05e34ba7a091b95.
+// Code copied from juju/juju internal/scriptlet/intent.go at commit 28aeff9d70747e39d25a14b076ebd5c508bc7cdb.
 // Do not edit: only the import paths of Juju-internal packages are rewritten
 // (see scripts/check-juju-copy.sh). Everything after this header is Juju's.
 

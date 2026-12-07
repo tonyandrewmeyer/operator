@@ -1,0 +1,8 @@
+name: fixture-syntax-error
+summary: Runner fixture
+description: Runner fixture (syntax_error).
+unitless: true
+assumes:
+  - virtual-charm >= 1.0
+  - virtual-charm < 2.0
+  - juju >= 4.2

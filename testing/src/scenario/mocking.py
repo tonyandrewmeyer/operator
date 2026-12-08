@@ -1153,6 +1153,7 @@ class _MockPebbleClient(_TestingPebbleClient):
             spawn_time=spawn_time,
             ready_time=ready_time,
         )
+        self._changes[change.id] = change
         raise pebble.ChangeError(err, change)
 
     def _service_failure_detail(

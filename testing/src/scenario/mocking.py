@@ -1081,6 +1081,7 @@ class _MockPebbleClient(_TestingPebbleClient):
         behaviour still reach ACTIVE before the error is raised -- Pebble
         tracks each service's start attempt independently.
         """
+        self._check_connection()
         if not services:
             raise self._api_error(400, 'must specify services for start action')
         known_services = self._render_services()

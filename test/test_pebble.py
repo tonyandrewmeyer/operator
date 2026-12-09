@@ -4879,6 +4879,52 @@ class TestExec:
         with pytest.raises(ValueError, match='closed file'):
             process.wait()
 
+    def test_wait_stdin_encode_raises(self, client: MockClient, monkeypatch: pytest.MonkeyPatch):
+        """An error encoding stdin is raised by wait(), and the end of input is still sent.
+
+        Otherwise the process waits for more input, and wait() hangs
+        (canonical/operator#3062).
+        """
+        thread_errors: list[threading.ExceptHookArgs] = []
+        monkeypatch.setattr(threading, 'excepthook', thread_errors.append)
+        stdio, stderr, _ = self.add_responses(client, '123', 0)
+        stdio.receives.append('{"command":"end"}')
+        stderr.receives.append('{"command":"end"}')
+
+        process = client.exec(['cat'], stdin=io.StringIO('h\xe9llo'), encoding='ascii')
+        with pytest.raises(UnicodeEncodeError):
+            process.wait_output()
+
+        assert stdio.sends == [('TXT', '{"command":"end"}')]
+        assert thread_errors == []
+
+    def test_wait_stdin_read_raises(self, client: MockClient, monkeypatch: pytest.MonkeyPatch):
+        thread_errors: list[threading.ExceptHookArgs] = []
+        monkeypatch.setattr(threading, 'excepthook', thread_errors.append)
+        stdio, stderr, _ = self.add_responses(client, '123', 1)
+        stdio.receives.append('{"command":"end"}')
+        stderr.receives.append('{"command":"end"}')
+
+        class Broken:
+            def __init__(self):
+                self.reads = 0
+
+            def read(self, n: int = -1) -> bytes:
+                self.reads += 1
+                if self.reads == 1:
+                    return b'foo'
+                raise ValueError('I/O operation on closed file.')
+
+        stdin = typing.cast('typing.Any', Broken())
+        process = client.exec(['cat'], stdin=stdin, stdout=io.BytesIO(), encoding=None)
+        # The reader's error is raised rather than the ExecError for the
+        # non-zero exit code, because it's the caller's input that was lost.
+        with pytest.raises(ValueError, match='closed file'):
+            process.wait()
+
+        assert stdio.sends == [('BIN', b'foo'), ('TXT', '{"command":"end"}')]
+        assert thread_errors == []
+
     def test_wait_writer_raises_twice(self, client: MockClient):
         stdio, stderr, _ = self.add_responses(client, '123', 0)
         change = build_mock_change_dict('123')
@@ -5106,6 +5152,20 @@ class TestExec:
             typing.cast('pebble._WebSocket', ws),
             'utf-8',
         )  # Must return cleanly rather than raise.
+
+    def test_reader_to_websocket_read_raises(self):
+        ws = MockWebsocket()
+        errors: list[Exception] = []
+        reader = io.StringIO('h\xe9llo')
+        pebble._reader_to_websocket(
+            typing.cast('pebble._WebsocketReader', reader),
+            typing.cast('pebble._WebSocket', ws),
+            'ascii',
+            errors=errors,
+        )
+        assert len(errors) == 1
+        assert isinstance(errors[0], UnicodeEncodeError)
+        assert ws.sends == [('TXT', '{"command":"end"}')]
 
 
 class TestIdentity:

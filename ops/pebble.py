@@ -2049,13 +2049,15 @@ class ExecProcess(Generic[AnyStr]):
         Raises:
             ChangeError: if there was an error starting or running the process.
             ExecError: if the process exits with a non-zero exit code.
-            Exception: whatever writing to the ``stdout`` or ``stderr`` passed to
-                :meth:`Client.exec` raised. The process isn't stopped: it keeps
-                running, the rest of that output is discarded, and the exception
-                is raised once the process has finished, instead of
+            Exception: whatever reading from the ``stdin``, or writing to the
+                ``stdout`` or ``stderr``, passed to :meth:`Client.exec` raised.
+                The process isn't stopped: if reading failed, the process is
+                sent the end of its input; if writing failed, it keeps running
+                and the rest of that output is discarded. The exception is
+                raised once the process has finished, instead of
                 :class:`ExecError`. If another exception is raised instead,
                 for example :class:`ChangeError` or :class:`TimeoutError`, the
-                writer's exception is its ``__cause__``.
+                reader's or writer's exception is its ``__cause__``.
         """
         with self._client._start_span('pebble wait'):
             exit_code = self._wait()
@@ -2177,13 +2179,15 @@ class ExecProcess(Generic[AnyStr]):
             ChangeError: if there was an error starting or running the process.
             ExecError: if the process exits with a non-zero exit code.
             TypeError: if :meth:`Client.exec` was called with the ``stdout`` argument.
-            Exception: whatever writing to the ``stderr`` passed to
-                :meth:`Client.exec` raised. The process isn't stopped: it keeps
-                running, the rest of that output is discarded, and the exception
-                is raised once the process has finished, instead of
-                :class:`ExecError`. If another exception is raised instead,
-                for example :class:`ChangeError` or :class:`TimeoutError`, the
-                writer's exception is its ``__cause__``.
+            Exception: whatever reading from the ``stdin``, or writing to the
+                ``stderr``, passed to :meth:`Client.exec` raised. The process
+                isn't stopped: if reading failed, the process is sent the end of
+                its input; if writing failed, it keeps running and the rest of
+                that output is discarded. The exception is raised once the
+                process has finished, instead of :class:`ExecError`. If another
+                exception is raised instead, for example :class:`ChangeError`
+                or :class:`TimeoutError`, the reader's or writer's exception is
+                its ``__cause__``.
         """
         with self._client._start_span('pebble wait_output'):
             if self.stdout is None:
@@ -2250,9 +2254,15 @@ def _reader_to_websocket(
     ws: _WebSocket,
     encoding: str,
     cancel_reader: int | None = None,
+    errors: list[Exception] | None = None,
     bufsize: int = 16 * 1024,
 ) -> None:
-    """Read reader through to EOF and send each chunk read to the websocket."""
+    """Read reader through to EOF and send each chunk read to the websocket.
+
+    If reading or encoding raises, the exception is appended to *errors* and
+    the end of the input is still sent, otherwise the process would wait for
+    more input forever, and so would :meth:`ExecProcess.wait`.
+    """
     try:
         while True:
             if cancel_reader is not None:
@@ -2263,11 +2273,19 @@ def _reader_to_websocket(
                 if reader not in result[0]:
                     break
 
-            chunk = reader.read(bufsize)
+            try:
+                chunk = reader.read(bufsize)
+                if isinstance(chunk, str):
+                    chunk = chunk.encode(encoding)
+            except Exception as e:
+                # This runs in a thread, so the error would otherwise be lost.
+                # Stop sending input, but still send "end" below.
+                if errors is None:
+                    raise
+                errors.append(e)
+                break
             if not chunk:
                 break
-            if isinstance(chunk, str):
-                chunk = chunk.encode(encoding)
             ws.send_binary(chunk)
 
         ws.send('{"command":"end"}')  # Send "end" command as TEXT frame to signal EOF
@@ -3726,7 +3744,7 @@ class Client:
                     cancel_stdin = _cancel_stdin
 
                 stdin_thread = _start_thread(
-                    _reader_to_websocket, stdin, stdio_ws, encoding, cancel_reader
+                    _reader_to_websocket, stdin, stdio_ws, encoding, cancel_reader, output_errors
                 )
                 threads.append(stdin_thread)
                 process_stdin = None

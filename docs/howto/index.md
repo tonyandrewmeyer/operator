@@ -43,6 +43,14 @@ Your charm depends on Ops, with standard structures for handling events, status,
 Write and structure charm code <write-and-structure-charm-code>
 ```
 
+If your charm loads its config and action parameters into Python classes, you can generate the `config` and `actions` sections of `charmcraft.yaml` from those classes.
+
+```{toctree}
+:maxdepth: 1
+
+Generate config and actions YAML from Python classes <generate-config-and-actions-from-python-classes>
+```
+
 Unit tests check that your charm correctly handles simulated events from Juju.
 
 ```{toctree}

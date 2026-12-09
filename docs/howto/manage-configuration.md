@@ -56,6 +56,8 @@ class WikiConfig(pydantic.BaseModel):
         return value
 ```
 
+To generate the `config` section of `charmcraft.yaml` from the class, instead of writing it by hand, see {ref}`generate-config-and-actions-from-python-classes`.
+
 ### Observe the `config-changed` event and define the event handler
 
 In the `src/charm.py` file of the charm project, in the `__init__` function of the charm, set up an observer for the config changed event and pair that with an event handler:

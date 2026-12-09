@@ -1,0 +1,57 @@
+[project]
+name = "ops-tools"
+version = "3.11.0.dev0"
+description = "Tools for developing charms with the Ops library."
+requires-python = ">=3.10"
+readme = "README.md"
+license = "Apache-2.0"
+authors = [
+    {name="The Charm Tech team at Canonical Ltd."},
+]
+keywords = ["juju", "ops", "charm", "charmcraft"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Natural Language :: English",
+    "Operating System :: MacOS :: MacOS X",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Topic :: Software Development :: Code Generators",
+    "Topic :: Utilities",
+]
+dependencies = [
+    # Not pinned to the same version, unlike ops-tracing, because ops-tools is
+    # installed next to whichever version of ops the charm uses.
+    "ops~=3.0",
+    "PyYAML==6.*",
+    "typing_extensions>=4.9.0",
+]
+
+[project.optional-dependencies]
+pydantic = [
+    "pydantic~=2.0",
+]
+
+[project.scripts]
+ops-tools = "ops_tools._cli:main"
+
+[project.urls]
+"Repository" = "https://github.com/canonical/operator"
+"Issues" = "https://github.com/canonical/operator/issues"
+"Documentation" = "https://canonical.com/juju/docs/ops/latest/howto/generate-config-and-actions-from-python-classes/"
+"Changelog" = "https://github.com/canonical/operator/blob/main/CHANGES.md"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ops_tools"]  # Hatch looks for 'ops_tools' at the top level by default.

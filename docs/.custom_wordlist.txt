@@ -13,8 +13,10 @@ cooldown
 cosl
 databag
 databags
+dataclass
 dataclasses
 declaratively
+docstring
 docstrings
 Dependabot
 dict's

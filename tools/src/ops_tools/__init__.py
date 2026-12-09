@@ -18,6 +18,11 @@ Generate the ``config`` section of ``charmcraft.yaml`` from the Python class
 that a charm loads its config into with :meth:`ops.CharmBase.load_config`, and
 the ``actions`` section from the classes that it loads action parameters into
 with :meth:`ops.ActionEvent.load_params`.
+
+Most charms use the ``ops-tools`` command rather than these functions. For
+example, ``ops-tools generate-config`` replaces the ``config`` section of
+``charmcraft.yaml`` with the YAML generated from the ``Config`` class in
+``src/charm.py``.
 """
 
 from ._generate_yaml import (

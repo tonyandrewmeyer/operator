@@ -12,7 +12,7 @@ not decide the version, run git, or talk to GitHub, and it deliberately does
 not run `uv lock` either, so that the lockfile update is a visible workflow
 step rather than something buried in here.
 
-The ops-to-scenario relationship and the fan-out over the four packages are
+The ops-to-scenario relationship and the fan-out over the packages are
 the parts of the release that are specific to this repository, so they stay
 here rather than moving to the shared changelog package.
 
@@ -49,6 +49,7 @@ VERSION_FILES = {
     'testing/src': pathlib.Path('testing/src/scenario/_version.py'),
     'testing': pathlib.Path('testing/pyproject.toml'),
     'tracing': pathlib.Path('tracing/pyproject.toml'),
+    'tools': pathlib.Path('tools/pyproject.toml'),
     'versions_doc': pathlib.Path('docs/explanation/versions.md'),
 }
 
@@ -130,6 +131,20 @@ def update_tracing(ops_version: str) -> None:
     update_pyproject(VERSION_FILES['tracing'], ops_version, deps={'ops': ops_version})
 
 
+def update_tools(ops_version: str) -> None:
+    """Rewrite tools/pyproject.toml.
+
+    ops-tools has the same version as ops, but doesn't pin ops, so only its
+    own version changes. A missing file is not an error: the maintenance
+    branches from before ops-tools don't have it.
+    """
+    path = VERSION_FILES['tools']
+    if not path.exists():
+        print(f'{path}: not present, skipping')
+        return
+    update_pyproject(path, ops_version, deps={})
+
+
 def update_versions_doc(ops_version: str, released: datetime.date) -> None:
     """Rewrite this major version's row in the tool-versions table.
 
@@ -198,6 +213,7 @@ def main(argv: list[str] | None = None) -> int:
         update_ops(args.version, testing_version)
         update_testing(args.version, testing_version)
         update_tracing(args.version)
+        update_tools(args.version)
         if args.post_release:
             print(f'{VERSION_FILES["versions_doc"]}: post-release, leaving it alone')
         else:

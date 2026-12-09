@@ -31,7 +31,7 @@ jobs:
       - name: Check the packages install together
         run: |
           set -xueo pipefail
-          uvx --with "$(echo -n dist/ops-*.whl)[testing,tracing]" --with dist/ops_scenario-*.whl --with dist/ops_tracing-*.whl python -c 'import ops, scenario, ops_tracing; print("OK")'
+          uvx --with "$(echo -n dist/ops-*.whl)[testing,tracing]" --with dist/ops_scenario-*.whl --with dist/ops_tracing-*.whl --with dist/ops_tools-*.whl python -c 'import ops, scenario, ops_tracing, ops_tools; print("OK")'
 
       - name: Set artifact name
         id: artifact-name

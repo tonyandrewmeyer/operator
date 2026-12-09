@@ -1,4 +1,4 @@
-# Copyright 2025 Canonical Ltd.
+# Copyright 2026 Canonical Ltd.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -12,11 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from __future__ import annotations
+"""Run the ``ops-tools`` command with ``python -m ops_tools``."""
 
-import pathlib
 import sys
 
-# The ops-tools package isn't installed into the test environment, so make it
-# importable from its source directory.
-sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / 'src'))
+from ._cli import main
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -76,6 +76,8 @@ class SnapshotAction(pydantic.BaseModel):
     )
 ```
 
+To generate the `actions` section of `charmcraft.yaml` from classes like these, instead of writing it by hand, see {ref}`generate-config-and-actions-from-python-classes`. The generated YAML doesn't include nested objects, such as `compression` in this example.
+
 ### Observe the action event and define an event handler
 
 In the `src/charm.py` file, in the `__init__` function of your charm, set up an observer for the action event associated with your action and pair that with an event handler. For example:

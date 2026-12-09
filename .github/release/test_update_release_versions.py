@@ -61,6 +61,9 @@ TREE = {
         '[project]\nname = "ops-tracing"\nversion = "3.8.2"\ndependencies = [\n'
         '    "ops==3.8.2",\n]\n'
     ),
+    'tools/pyproject.toml': (
+        '[project]\nname = "ops-tools"\nversion = "3.8.2"\ndependencies = [\n    "ops~=3.0",\n]\n'
+    ),
     'docs/explanation/versions.md': (
         '| Version | Status | Released | EOL |\n'
         '| Ops 2.23 (LTS) | Active | 2023-01-25 | 2038-01-25 |\n'
@@ -82,8 +85,15 @@ def tree(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> pathlib.Pat
 
 @pytest.fixture
 def lts_tree(tree: pathlib.Path) -> pathlib.Path:
-    """The same tree, at the versions a 2.23 LTS release left behind."""
+    """The same tree, at the versions a 2.23 LTS release left behind.
+
+    The 2.23 maintenance branch is from before ops-tools, so it has no
+    tools/pyproject.toml.
+    """
+    (tree / 'tools/pyproject.toml').unlink()
     for name in TREE:
+        if name.startswith('tools/'):
+            continue
         if name.endswith('.md'):
             continue
         path = tree / name
@@ -95,7 +105,7 @@ class TestPostRelease:
     """update-release-versions.py in its post-release shape."""
 
     def test_it_writes_every_version_file_and_leaves_the_doc(self, tree: pathlib.Path):
-        """The five files it rewrites, and the one it does not."""
+        """The six files it rewrites, and the one it does not."""
         assert update.main(['--version', '3.9.0.dev0', '--post-release']) == 0
 
         assert "version: str = '3.9.0.dev0'" in (tree / 'ops/version.py').read_text()
@@ -114,6 +124,10 @@ class TestPostRelease:
         assert 'version = "3.9.0.dev0"' in tracing
         assert 'ops==3.9.0.dev0' in tracing
 
+        tools = (tree / 'tools/pyproject.toml').read_text()
+        assert 'version = "3.9.0.dev0"' in tools
+        assert 'ops~=3.0' in tools
+
         # The one difference from a release: the tool-versions table records
         # releases, and a bump back to a development version is not one.
         assert (tree / 'docs/explanation/versions.md').read_text() == (
@@ -127,6 +141,7 @@ class TestPostRelease:
         scenario = (lts_tree / 'testing/src/scenario/_version.py').read_text()
         assert "version: str = '7.23.6.dev0'" in scenario
         assert 'ops==2.23.6.dev0' in (lts_tree / 'testing/pyproject.toml').read_text()
+        assert not (lts_tree / 'tools/pyproject.toml').exists()
         assert (lts_tree / 'docs/explanation/versions.md').read_text() == (
             TREE['docs/explanation/versions.md']
         )
@@ -159,13 +174,14 @@ class TestPostRelease:
             for path, content in before.items()
             if path.read_text() != content
         }
-        # uv.lock is the sixth, and the workflow writes it in its own step.
+        # uv.lock is the seventh, and the workflow writes it in its own step.
         assert changed == {
             'ops/version.py',
             'testing/src/scenario/_version.py',
             'pyproject.toml',
             'testing/pyproject.toml',
             'tracing/pyproject.toml',
+            'tools/pyproject.toml',
         }
 
 

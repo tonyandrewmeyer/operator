@@ -351,7 +351,7 @@ jobs:
           body = f"""\
           {released} is drafted, so `{branch}` goes back to a development version.
 
-          * `ops` and `ops-tracing` go to `{version}`, and `ops-scenario` follows it.
+          * `ops`, `ops-tracing` and `ops-tools` go to `{version}`, and `ops-scenario` follows it.
           * The tool-versions table is left alone: it records releases, and this is not one.
 
           {safe_to_merge}

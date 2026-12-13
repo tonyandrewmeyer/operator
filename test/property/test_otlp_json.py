@@ -287,12 +287,6 @@ def test_out_of_range_int_attribute(value: int):
     assert [attribute.key for attribute in encoded.attributes] == ['small']
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=json_format.ParseError,
-    reason='a float that is not finite is written as a bare Infinity, -Infinity or NaN, '
-    'which is not JSON, so the whole payload fails to parse',
-)
 @pytest.mark.parametrize('value', [float('inf'), float('-inf'), float('nan')])
 def test_non_finite_float_attribute(value: float):
     tracer = sdk_trace.TracerProvider().get_tracer('test')
@@ -301,7 +295,6 @@ def test_non_finite_float_attribute(value: float):
     _assert_same_as_official([_span(tracer, attributes={'x': value})])
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='span links are never sent')
 def test_links():
     tracer = sdk_trace.TracerProvider().get_tracer('test')
     link = trace.Link(trace.SpanContext(trace_id=1, span_id=2, is_remote=True), {'a': 'b'})

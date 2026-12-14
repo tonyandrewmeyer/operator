@@ -1440,6 +1440,40 @@ class _Second:
         return min(1, len(candidates) - 1)
 
 
+class _UnitFirst:
+    """Runs one unit's events whenever it has one, and the others only when it hasn't."""
+
+    def __init__(self, unit_id: int):
+        self.unit_id = unit_id
+
+    def choose(self, candidates: Sequence[_Candidate]) -> int:
+        for index, candidate in enumerate(candidates):
+            if candidate.unit_id == self.unit_id:
+                return index
+        return 0
+
+
+@pytest.mark.parametrize(('new_unit_first', 'expected'), [(False, 2), (True, 1)])
+def test_a_peer_sees_one_or_two_relation_changed_for_a_new_unit_depending_on_the_order(
+    juju: Juju, new_unit_first: bool, expected: int
+):
+    # Juju runs the relation-changed that follows a relation-joined at the
+    # remote unit's settings version as it is then, and another only if the
+    # version moves after that. So a new unit that writes in start causes one
+    # relation-changed on an existing peer if the write is in before the peer
+    # runs that relation-changed, and two if it lands after. Both are Juju
+    # orderings, and the default order gives two.
+    app = juju.deploy(spec(PublishingCharm, PEER_META, config=None))
+    juju.settle()
+    juju.add_unit(app)
+    if new_unit_first:
+        juju._scheduler = _UnitFirst(1)
+    trace = juju.settle()
+    assert events(trace, 'myapp/0').count('replicas_relation_changed') == expected
+    assert peer_relation(app.units[0]).peers_data[1]['ready'] == 'yes'
+    assert app.units[0].state.unit_status == ActiveStatus("ready=['myapp/1']")
+
+
 def test_the_candidates_start_after_the_last_turn_and_wrap_round(juju: Juju):
     deploy_mycharm(juju, num_units=3)
     juju._scheduler = _Second()

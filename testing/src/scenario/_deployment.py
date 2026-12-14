@@ -2105,8 +2105,10 @@ class Juju:
 
         Raises:
             JujuError: if no pair of endpoints matches, more than one does,
-                or the two are already related through that pair. The
-                message names the candidates.
+                the two are already related through that pair, or the new
+                relation would take an endpoint past the ``limit`` in its
+                charm's metadata. The message starts with the words
+                ``juju integrate`` uses, and names the candidates.
         """
         self._check_open()
         end1, end2, interface = self._match_endpoints(app1, app2)
@@ -2198,15 +2200,28 @@ class Juju:
         (a1, ep1), (a2, ep2) = _split_end(app1), _split_end(app2)
         self._check_deployed(a1)
         self._check_deployed(a2)
-        if a1 is a2:
-            raise JujuError(f'Cannot relate {a1.name} to itself; use a peer endpoint for that.')
+        # The words of each refusal are Juju 3.6's (InferEndpoints and
+        # AddRelation in state/state.go), so a test can match on what
+        # juju integrate says. Where Juju's words don't say why, Saddle adds
+        # that after them.
         endpoints1, endpoints2 = a1._relation_endpoints, a2._relation_endpoints
         for app, endpoint, endpoints in ((a1, ep1, endpoints1), (a2, ep2, endpoints2)):
-            if endpoint is not None and endpoint not in endpoints:
+            if (
+                endpoint is not None
+                and endpoint not in endpoints
+                and endpoint not in app._peer_endpoints
+            ):
                 raise JujuError(
-                    f'{app.name} has no provides or requires endpoint {endpoint!r}. '
+                    f'application {app.name!r} has no {endpoint!r} relation. '
                     f'It has: {_list_endpoints(app)}.'
                 )
+        if a1 is a2:
+            # Juju only relates endpoints of different applications, so it
+            # finds no candidate here.
+            raise JujuError(
+                f'no relations found: {a1.name} cannot be related to itself; '
+                'use a peer endpoint for that.'
+            )
         pairs: list[tuple[str, str, str]] = []
         for e1, (role1, spec1) in sorted(endpoints1.items()):
             if ep1 is not None and e1 != ep1:
@@ -2218,15 +2233,15 @@ class Juju:
                     pairs.append((e1, e2, cast('str', spec1.get('interface'))))
         if not pairs:
             raise JujuError(
-                f'No endpoints of {_end_name(a1, ep1)} and {_end_name(a2, ep2)} match: '
-                'a provides endpoint relates to a requires endpoint with the same '
-                f'interface. {a1.name} has: {_list_endpoints(a1)}; '
+                'no relations found: a provides endpoint relates to a requires endpoint '
+                f'with the same interface. {a1.name} has: {_list_endpoints(a1)}; '
                 f'{a2.name} has: {_list_endpoints(a2)}.'
             )
         if len(pairs) > 1:
-            candidates = ', '.join(f'{a1.name}:{e1} {a2.name}:{e2}' for e1, e2, _ in pairs)
+            names = f'{_end_name(a1, ep1)} {_end_name(a2, ep2)}'
+            keys = sorted(f'"{self._relation_key(a1, e1, a2, e2)}"' for e1, e2, _ in pairs)
             raise JujuError(
-                f'{a1.name} and {a2.name} can be related more than one way: {candidates}. '
+                f'ambiguous relation: "{names}" could refer to {"; ".join(keys)}. '
                 'Pass (App, endpoint) tuples to choose.'
             )
         e1, e2, interface = pairs[0]
@@ -2236,13 +2251,38 @@ class Juju:
                     f'{app.name}:{endpoint} is a subordinate (container-scoped) endpoint, '
                     'and Juju here does not deploy subordinates.'
                 )
+        key = self._relation_key(a1, e1, a2, e2)
         for integration in self._state.integrations.values():
             if {(end.app.name, end.endpoint) for end in integration.ends} == {
                 (a1.name, e1),
                 (a2.name, e2),
             }:
-                raise JujuError(f'{a1.name}:{e1} and {a2.name}:{e2} are already related.')
+                raise JujuError(
+                    f'cannot add relation "{key}": relation {key}. They are already related.'
+                )
+        # Juju counts the application's relations on the endpoint, and an
+        # endpoint with no limit in its metadata (or a limit of 0) has none.
+        for app, endpoint in ((a1, e1), (a2, e2)):
+            limit = app._relation_endpoints[endpoint][1].get('limit') or 0
+            established = sum(
+                1
+                for integration in self._state.integrations.values()
+                if any(end.app is app and end.endpoint == endpoint for end in integration.ends)
+            )
+            if limit and established + 1 > limit:
+                raise JujuError(
+                    f'cannot add relation "{key}": establishing a new relation for '
+                    f'{app.name}:{endpoint} would exceed its maximum relation limit of {limit}'
+                )
         return _End(a1, e1), _End(a2, e2), interface
+
+    @staticmethod
+    def _relation_key(a1: App, e1: str, a2: App, e2: str) -> str:
+        """Juju's name for a relation: the requirer's end first, then the provider's."""
+        ends = [(a1, e1), (a2, e2)]
+        if a1._relation_endpoints[e1][0] == 'provides':
+            ends.reverse()
+        return ' '.join(f'{app.name}:{endpoint}' for app, endpoint in ends)
 
     def _check_deployed(self, app: App) -> None:
         if self._state.apps.get(app.name) is not app:

@@ -313,10 +313,13 @@ def test_integrate_takes_an_endpoint_where_more_than_one_pair_matches(juju: test
     }
     prov = juju.deploy(provider(meta))
     req = juju.deploy(requirer())
-    with pytest.raises(testing.errors.JujuError, match='more than one way') as exc_info:
+    with pytest.raises(testing.errors.JujuError, match=r'^ambiguous relation') as exc_info:
         juju.integrate(prov, req)
-    assert 'provider:db requirer:db' in str(exc_info.value)
-    assert 'provider:replica requirer:db' in str(exc_info.value)
+    # Juju's words: the names given, then each candidate, requirer first.
+    assert str(exc_info.value).startswith(
+        'ambiguous relation: "provider requirer" could refer to '
+        '"requirer:db provider:db"; "requirer:db provider:replica".'
+    )
     juju.integrate((prov, 'replica'), req)
     juju.settle()
     assert relation(prov.leader, 'replica').remote_app_name == 'requirer'
@@ -325,8 +328,11 @@ def test_integrate_takes_an_endpoint_where_more_than_one_pair_matches(juju: test
 @pytest.mark.parametrize(
     ('prov_meta', 'match'),
     [
-        ({'name': 'provider', 'provides': {'db': {'interface': 'other'}}}, 'No endpoints'),
-        ({'name': 'provider', 'requires': {'db': {'interface': 'test-db'}}}, 'No endpoints'),
+        ({'name': 'provider', 'provides': {'db': {'interface': 'other'}}}, '^no relations found'),
+        (
+            {'name': 'provider', 'requires': {'db': {'interface': 'test-db'}}},
+            '^no relations found',
+        ),
         ({'name': 'provider'}, 'no provides or requires endpoints'),
     ],
 )
@@ -342,16 +348,92 @@ def test_integrate_rejects_apps_with_no_matching_endpoints(
 def test_integrate_rejects_an_unknown_endpoint(juju: testing.Juju):
     prov = juju.deploy(provider())
     req = juju.deploy(requirer())
-    with pytest.raises(testing.errors.JujuError, match="no provides or requires endpoint 'nope'"):
+    with pytest.raises(testing.errors.JujuError, match=r"^application 'provider' has no 'nope'"):
         juju.integrate((prov, 'nope'), req)
+
+
+def test_integrate_finds_no_relation_through_a_peer_endpoint(juju: testing.Juju):
+    # Juju leaves peer endpoints out when it looks for a pair, so naming one
+    # finds nothing, rather than an unknown endpoint.
+    prov = juju.deploy(provider({**PROVIDER_META, 'peers': {'ring': {'interface': 'test-db'}}}))
+    req = juju.deploy(requirer())
+    with pytest.raises(testing.errors.JujuError, match=r'^no relations found'):
+        juju.integrate((prov, 'ring'), req)
 
 
 def test_integrate_rejects_relating_twice(juju: testing.Juju):
     prov = juju.deploy(provider())
     req = juju.deploy(requirer())
     juju.integrate(prov, req)
-    with pytest.raises(testing.errors.JujuError, match='already related'):
+    with pytest.raises(testing.errors.JujuError, match='already related') as exc_info:
         juju.integrate(req, prov)
+    assert str(exc_info.value).startswith(
+        'cannot add relation "requirer:db provider:db": relation requirer:db provider:db'
+    )
+
+
+def _requirers(juju: testing.Juju, count: int) -> list[testing.App]:
+    return [juju.deploy(requirer(), app=f'requirer{i}') for i in range(count)]
+
+
+def test_integrate_refuses_past_a_provides_limit(juju: testing.Juju):
+    prov = juju.deploy(
+        provider({**PROVIDER_META, 'provides': {'db': {'interface': 'test-db', 'limit': 2}}})
+    )
+    req0, req1, req2 = _requirers(juju, 3)
+    juju.settle()
+    juju.integrate(prov, req0)
+    juju.integrate(prov, req1)
+    with pytest.raises(testing.errors.JujuError) as exc_info:
+        juju.integrate(prov, req2)
+    assert str(exc_info.value) == (
+        'cannot add relation "requirer2:db provider:db": establishing a new relation '
+        'for provider:db would exceed its maximum relation limit of 2'
+    )
+    # Refused up front, as Juju does: nothing is related or dispatched.
+    assert len(juju._state.integrations) == 2
+    assert all(d.app != 'requirer2' for d in juju.settle() if d.event.name.startswith('db_'))
+    assert len(prov.leader.state.relations) == 2
+
+
+def test_integrate_refuses_past_a_requires_limit(juju: testing.Juju):
+    req = juju.deploy(
+        requirer({**REQUIRER_META, 'requires': {'db': {'interface': 'test-db', 'limit': 1}}})
+    )
+    prov0 = juju.deploy(provider())
+    prov1 = juju.deploy(provider(), app='provider1')
+    juju.integrate(req, prov0)
+    with pytest.raises(
+        testing.errors.JujuError, match='requirer:db would exceed its maximum relation limit of 1'
+    ):
+        juju.integrate(req, prov1)
+
+
+@pytest.mark.parametrize('limit', [None, 0])
+def test_integrate_has_no_limit_unless_the_metadata_sets_one(
+    juju: testing.Juju, limit: int | None
+):
+    spec: dict[str, Any] = {'interface': 'test-db'}
+    if limit is not None:
+        spec['limit'] = limit
+    prov = juju.deploy(provider({**PROVIDER_META, 'provides': {'db': spec}}))
+    for req in _requirers(juju, 3):
+        juju.integrate(prov, req)
+    assert len(juju._state.integrations) == 3
+
+
+def test_integrate_counts_a_limit_against_live_relations_only(juju: testing.Juju):
+    prov = juju.deploy(
+        provider({**PROVIDER_META, 'provides': {'db': {'interface': 'test-db', 'limit': 1}}})
+    )
+    req0, req1 = _requirers(juju, 2)
+    juju.integrate(prov, req0)
+    juju.settle()
+    juju.remove_relation(prov, req0)
+    juju.settle()
+    juju.integrate(prov, req1)
+    juju.settle()
+    assert relation(prov.leader).remote_app_name == 'requirer1'
 
 
 def test_integrate_rejects_relating_an_app_to_itself(juju: testing.Juju):

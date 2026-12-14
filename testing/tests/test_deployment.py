@@ -1792,6 +1792,19 @@ def deploy_failing(juju: Juju, **kwargs: Any) -> App:
     return juju.deploy(CharmSpec(FailingCharm, meta=FAILING_META), **kwargs)
 
 
+def test_a_unit_in_error_has_no_pebble_ready_candidate(juju: Juju):
+    # A unit in error runs nothing until its failed hook is resolved, so its
+    # pebble-ready can't run ahead either.
+    app = deploy_failing(juju, config={'fail_on': 'install'})
+    juju.settle()
+    unit = app.units[0]
+    assert unit._failed_hook is not None
+    assert any(q.event.name == 'workload_pebble_ready' for q in juju._queues['failing', 0])
+    assert juju._candidates() == []
+    juju.resolved(unit)
+    assert [(c.event.name, c.position) for c in juju._candidates()] == [('install', 0)]
+
+
 def test_a_failed_hook_puts_the_unit_in_error_and_the_rest_carries_on(juju: Juju):
     failing = deploy_failing(juju)
     other = deploy_mycharm(juju)

@@ -1600,6 +1600,35 @@ def test_removing_the_leader_elects_the_lowest_unit_after_the_old_leader_has_gon
     assert 'leader_settings_changed' not in [d.event.name for d in trace]
 
 
+@pytest.mark.parametrize('juju_version', ['3.6.14', '4.0.9'])
+@pytest.mark.parametrize('order', ['default', 'last', 'survivor-first'])
+def test_the_old_leader_keeps_leadership_through_its_teardown_in_any_order(
+    juju_version: str, order: str
+):
+    # Juju 3.6's uniter resigns leadership only locally when its unit is
+    # dying (internal/worker/uniter/leadership/resolver.go), so the model
+    # keeps the dying unit as leader. Juju 4 keeps leadership until the unit
+    # has left its relations (domain/removal/service/unit.go). On Juju
+    # 3.6.31, removing the leader of 3 units, the new leader ran
+    # leader-elected after the old one's stop.
+    with Juju(cloud_spec=CloudSpec(type='lxd', name='localhost')) as juju:
+        app = juju.deploy(spec(PeerCharm, PEER_META), num_units=3, juju_version=juju_version)
+        juju.settle()
+        juju.remove_unit(app.units[0])
+        if order == 'last':
+            juju._scheduler = _Last()
+        elif order == 'survivor-first':
+            juju._scheduler = _UnitFirst(1)
+        trace = juju.settle()
+    teardown = [d for d in trace if d.unit_name == 'myapp/0']
+    assert [d.event.name for d in teardown][-2:] == ['stop', 'remove']
+    assert all(d.state_in.leader for d in teardown)
+    removed = next(i for i, d in enumerate(trace) if d.event.name == 'remove')
+    elected = [i for i, d in enumerate(trace) if d.event.name == 'leader_elected']
+    assert len(elected) == 1
+    assert elected[0] > removed
+
+
 def test_a_new_leader_that_has_not_started_runs_leader_elected_instead():
     with Juju(cloud_spec=CloudSpec(type='lxd', name='localhost')) as juju:
         app = deploy_mycharm(juju, num_units=3)

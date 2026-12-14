@@ -1198,9 +1198,16 @@ class Juju:
         kept = [queue[0]] if unit._failed_hook is not None else []
         queue.clear()
         queue.extend(kept)
+        # Whether the unit has run install is decided now, so a unit whose
+        # install is still waiting goes without running anything. This would
+        # move to dispatch time if an operation could land partway through a
+        # settle.
         if not unit._installed and not kept:
             self._remove(app, unit)
             return
+        # Likewise, the relations it leaves are the ones whose relation-created
+        # it has run by now, and the peers it departs are the ones it has seen
+        # join by now.
         for relation in sorted(unit._state.relations, key=lambda r: r.id):
             assert isinstance(relation, PeerRelation)
             rebind = _Rebind('relation', relation.id)

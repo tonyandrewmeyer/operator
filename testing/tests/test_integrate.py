@@ -422,6 +422,38 @@ def test_integrate_has_no_limit_unless_the_metadata_sets_one(
     assert len(juju._state.integrations) == 3
 
 
+def test_integrate_refuses_a_pair_whose_relation_is_dying(juju: testing.Juju):
+    # Juju keeps a removed relation, dying, until its last unit has left it,
+    # and refuses to add the same relation again until then.
+    prov = juju.deploy(provider())
+    req = juju.deploy(requirer())
+    juju.integrate(prov, req)
+    juju.settle()
+    juju.remove_relation(prov, req)
+    with pytest.raises(testing.errors.JujuError) as exc_info:
+        juju.integrate(req, prov)
+    assert str(exc_info.value).startswith(
+        'cannot add relation "requirer:db provider:db": relation requirer:db provider:db '
+        'is dying, but not yet removed'
+    )
+    juju.settle()
+    juju.integrate(req, prov)
+    juju.settle()
+    assert relation(prov.leader).remote_app_name == 'requirer'
+
+
+def test_integrate_counts_a_dying_relation_against_a_limit(juju: testing.Juju):
+    prov = juju.deploy(
+        provider({**PROVIDER_META, 'provides': {'db': {'interface': 'test-db', 'limit': 1}}})
+    )
+    req0, req1 = _requirers(juju, 2)
+    juju.integrate(prov, req0)
+    juju.settle()
+    juju.remove_relation(prov, req0)
+    with pytest.raises(testing.errors.JujuError, match='maximum relation limit of 1'):
+        juju.integrate(prov, req1)
+
+
 def test_integrate_counts_a_limit_against_live_relations_only(juju: testing.Juju):
     prov = juju.deploy(
         provider({**PROVIDER_META, 'provides': {'db': {'interface': 'test-db', 'limit': 1}}})

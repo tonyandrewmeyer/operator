@@ -2105,7 +2105,9 @@ class Juju:
 
         Raises:
             JujuError: if no pair of endpoints matches, more than one does,
-                the two are already related through that pair, or the new
+                the two are already related through that pair (or their
+                relation through it is still dying after
+                :meth:`remove_relation`), or the new
                 relation would take an endpoint past the ``limit`` in its
                 charm's metadata. The message starts with the words
                 ``juju integrate`` uses, and names the candidates.
@@ -2133,7 +2135,9 @@ class Juju:
         unit's :class:`State` once ``relation-broken`` has been dispatched
         there. Secrets granted over the relation stay readable on the other
         side until every unit has run ``relation-broken``, as Juju keeps the
-        access until the last unit leaves the relation.
+        access until the last unit leaves the relation. Until then the
+        relation is dying, as in Juju: it still counts against an endpoint's
+        ``limit``, and :meth:`integrate` refuses the same pair again.
 
         If this comes before the :meth:`settle` that would run a unit's
         ``relation-created``, that unit still runs ``relation-created`` and
@@ -2252,21 +2256,31 @@ class Juju:
                     'and Juju here does not deploy subordinates.'
                 )
         key = self._relation_key(a1, e1, a2, e2)
+        pair = {(a1.name, e1), (a2.name, e2)}
         for integration in self._state.integrations.values():
-            if {(end.app.name, end.endpoint) for end in integration.ends} == {
-                (a1.name, e1),
-                (a2.name, e2),
-            }:
+            if {(end.app.name, end.endpoint) for end in integration.ends} == pair:
                 raise JujuError(
                     f'cannot add relation "{key}": relation {key}. They are already related.'
                 )
-        # Juju counts the application's relations on the endpoint, and an
-        # endpoint with no limit in its metadata (or a limit of 0) has none.
+        # A removed relation is dying until its last unit has left it, and
+        # Juju won't add the same relation again until then.
+        for integration in self._state.removed.values():
+            if {(end.app.name, end.endpoint) for end in integration.ends} == pair:
+                raise JujuError(
+                    f'cannot add relation "{key}": relation {key} is dying, but not yet '
+                    'removed. Run settle() first, so that every unit leaves it.'
+                )
+        # Juju counts the application's relations on the endpoint, dying ones
+        # included, and an endpoint with no limit in its metadata (or a limit
+        # of 0) has none.
         for app, endpoint in ((a1, e1), (a2, e2)):
             limit = app._relation_endpoints[endpoint][1].get('limit') or 0
             established = sum(
                 1
-                for integration in self._state.integrations.values()
+                for integration in (
+                    *self._state.integrations.values(),
+                    *self._state.removed.values(),
+                )
                 if any(end.app is app and end.endpoint == endpoint for end in integration.ends)
             )
             if limit and established + 1 > limit:

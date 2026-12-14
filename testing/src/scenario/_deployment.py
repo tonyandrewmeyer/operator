@@ -746,9 +746,10 @@ class Juju:
             juju.remove_unit(web.units[1], web.units[2])
 
         :meth:`settle` runs each removed unit's teardown: ``relation-departed``
-        for each peer it has seen join, then ``relation-broken``, for each of
-        its relations, then ``stop`` and ``remove``. Once it has left a
-        relation, each unit that saw it join gets ``relation-departed`` for it.
+        for each peer it has seen join, then ``stop`` and ``remove``. As in
+        Juju, it runs no ``relation-broken`` for a peer relation. Each unit
+        that saw it join gets ``relation-departed`` for it, without waiting
+        for the removed unit's own hooks.
         A unit doesn't run anything else that was pending, and a unit that
         hasn't run ``install`` yet is removed without running anything.
 
@@ -1055,8 +1056,7 @@ class Juju:
             endpoint = next(e for e, i in app._peer_ids.items() if i == relation_id)
             unit._state = _with_relation(unit._state, self._peer_view(app, endpoint))
             return True
-        # A unit only has peer events queued once it's in the relation, and
-        # once it has left (after its relation-broken) nothing more is queued.
+        # A unit only has peer events queued once it's in the relation.
         if not isinstance(view, PeerRelation):
             return False
         peer_id = event._relation_remote_unit_id
@@ -1068,9 +1068,6 @@ class Juju:
             unit._state = _with_relation(
                 unit._state, dataclasses.replace(view, peers_data=peers_data)
             )
-            return True
-        if event.name.endswith('_relation_broken'):
-            unit._state = _with_relation(unit._state, dataclasses.replace(view, peers_data={}))
             return True
         if event.name.endswith('_relation_joined'):
             assert peer_id is not None
@@ -1145,8 +1142,6 @@ class Juju:
             return
         if event.name.endswith('_relation_created'):
             self._enter_peer_scope(app, unit, event._relation.endpoint)
-        elif event.name.endswith('_relation_broken'):
-            self._leave_peer_scope(app, unit, event._relation.endpoint)
 
     def _enter_peer_scope(self, app: App, unit: Unit, endpoint: str) -> None:
         """Put a unit in its peer relation's scope, once its ``relation-created`` has run.
@@ -1163,17 +1158,17 @@ class Juju:
             self._enqueue_peer_joined(app, peer, endpoint, unit.id)
 
     def _leave_peer_scope(self, app: App, unit: Unit, endpoint: str) -> None:
-        """Take a unit out of its peer relation once its ``relation-broken`` has run.
+        """Take a dying unit out of its peer relation's scope.
 
-        Each unit that saw it join gets ``relation-departed`` for it. In Juju,
-        that's what the unit leaving scope causes.
+        Each unit that saw it join gets ``relation-departed`` for it. Juju
+        marks a dying unit as leaving all its relations straight away
+        (``cleanupDyingUnit`` in ``state/cleanup.go``), so the other units
+        don't wait for the dying unit's own hooks. The dying unit keeps the
+        relation in its ``State`` until it's removed, as Juju runs no
+        ``relation-broken`` for a peer relation.
         """
         relation_id = app._peer_ids[endpoint]
         self._in_scope.discard((app.name, unit.id, relation_id))
-        unit._state = dataclasses.replace(
-            unit._state,
-            relations=frozenset(r for r in unit._state.relations if r.id != relation_id),
-        )
         for peer in app._units.values():
             view = _relation_by_id(peer._state, relation_id)
             if peer is unit or not isinstance(view, PeerRelation) or peer._dying:
@@ -1217,8 +1212,10 @@ class Juju:
                     _relation_departed_unit_id=unit.id,
                 )
                 queue.append(_Queued(departed, rebind))
-            broken = Event(f'{relation.endpoint}_relation_broken', _relation=relation)
-            queue.append(_Queued(broken, rebind))
+            # Juju's resolver runs relation-broken only for a relation to
+            # another application, never a peer relation
+            # (internal/worker/uniter/relation/resolver.go).
+            self._leave_peer_scope(app, unit, relation.endpoint)
         # The failed hook counts as run, as it will have once it's resolved.
         if unit._started or (kept and kept[0].event.name == 'start'):
             queue.append(_Queued(Event('stop')))

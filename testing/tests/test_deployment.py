@@ -1474,25 +1474,33 @@ def test_removing_a_unit_tears_it_down_and_its_peers_see_it_depart(juju: Juju):
     assert [(d.event.name, d.event._relation_remote_unit_id) for d in trace if d.unit_id == 2] == [
         ('replicas_relation_departed', 0),
         ('replicas_relation_departed', 1),
-        ('replicas_relation_broken', None),
         ('stop', None),
         ('remove', None),
     ]
-    broken = next(i for i, d in enumerate(trace) if d.event.name == 'replicas_relation_broken')
+    # Juju runs no relation-broken for a peer relation, on any unit.
+    assert 'replicas_relation_broken' not in [d.event.name for d in trace]
     for unit_id in (0, 1):
         departed = [
-            (i, d)
-            for i, d in enumerate(trace)
+            d
+            for d in trace
             if d.unit_id == unit_id and d.event.name == 'replicas_relation_departed'
         ]
         assert len(departed) == 1
-        index, dispatch = departed[0]
-        # Peers see it depart once it has left the relation.
-        assert index > broken
-        assert dispatch.event._relation_departed_unit_id == 2
+        assert departed[0].event._relation_departed_unit_id == 2
         assert 2 not in peer_relation(app.units[unit_id]).peers_data
     assert list(app.units) == [0, 1]
-    assert doomed.state.get_relations('replicas') == ()
+    # The removed unit keeps the relation, with no peers left in it, to the end.
+    assert peer_relation(doomed).peers_data == {}
+
+
+def test_peers_see_a_removed_unit_depart_without_waiting_for_its_teardown(juju: Juju):
+    # Juju marks a dying unit as leaving its relations straight away, so the
+    # other units' relation-departed doesn't wait for the dying unit's hooks.
+    app = juju.deploy(spec(PeerCharm, PEER_META), num_units=2)
+    juju.settle()
+    juju.remove_unit(app, num_units=1)
+    assert juju._in_scope.isdisjoint({('myapp', 1, peer_relation(app.units[0]).id)})
+    assert [q.event.name for q in juju._queues['myapp', 0]] == ['replicas_relation_departed']
 
 
 def test_removing_a_unit_removes_its_temporary_directory(juju: Juju):
@@ -1525,12 +1533,7 @@ def test_a_unit_in_error_is_removed_once_its_failed_hook_is_resolved(juju: Juju)
     juju.remove_unit(app, num_units=1)
     assert events(juju.settle(), 'failing/1') == ['start']
     juju.config(app, {'fail_on': 'nothing'})
-    assert events(juju.settle(), 'failing/1') == [
-        'start',
-        'replicas_relation_broken',
-        'stop',
-        'remove',
-    ]
+    assert events(juju.settle(), 'failing/1') == ['start', 'stop', 'remove']
     assert list(app.units) == [0]
 
 
@@ -1582,20 +1585,22 @@ def test_from_juju_4_a_new_leader_that_has_not_started_runs_leader_elected_last(
 
 
 def test_the_old_leader_runs_the_same_teardown_before_and_from_juju_4():
-    def teardown(juju_version: str) -> list[tuple[str, str]]:
+    def teardown(juju_version: str) -> dict[str, list[str]]:
         with Juju(cloud_spec=CloudSpec(type='lxd', name='localhost')) as juju:
             app = juju.deploy(spec(PeerCharm, PEER_META), num_units=3, juju_version=juju_version)
             juju.settle()
             juju.remove_unit(app.units[0])
             trace = juju.settle()
-        return [(d.unit_name, d.event.name) for d in trace]
+        # Each unit's own sequence. How the units interleave depends on where
+        # the startup settle left off, which differs as Juju 4 runs no
+        # leader-settings-changed.
+        return {name: events(trace, name) for name in ('myapp/0', 'myapp/1', 'myapp/2')}
 
     juju_3, juju_4 = teardown('3.6.14'), teardown('4.0.9')
     assert juju_3 == juju_4
-    assert [event for unit, event in juju_3 if unit == 'myapp/0'] == [
+    assert juju_3['myapp/0'] == [
         'replicas_relation_departed',
         'replicas_relation_departed',
-        'replicas_relation_broken',
         'stop',
         'remove',
     ]
@@ -1641,7 +1646,7 @@ def test_a_peer_that_leaves_before_a_unit_sees_it_join_is_never_seen(juju: Juju)
     # Let myapp/1 go before myapp/0 has its turn.
     juju._scheduler = _Last()
     trace = juju.settle()
-    assert events(trace, 'myapp/1') == ['replicas_relation_broken', 'remove']
+    assert events(trace, 'myapp/1') == ['remove']
     # The relation-joined and the relation-changed for myapp/1 are both dropped.
     assert events(trace, 'myapp/0') == []
     assert peer_relation(app.units[0]).peers_data == {}

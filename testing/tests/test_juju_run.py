@@ -547,6 +547,21 @@ def test_a_charm_that_never_calls_ops_main_runs_nothing(
 
 
 @pytest.mark.parametrize('where', ['in-process', 'worker'])
+def test_a_charm_that_fails_to_import_fails_its_first_hook(tmp_path: pathlib.Path, where: str):
+    # Juju runs src/charm.py for every hook, so an import that fails is a
+    # failed hook (install, the first), not a failed deploy.
+    source = 'import no_such_module_for_this_test  # noqa: F401\n' + _CHARM_PY
+    root = _write_worker_charm(tmp_path / 'bad-import', source)
+    with testing.Juju(model_name='bad-import') as juju:
+        app = _deploy(juju, root, where)
+        with pytest.raises(testing.errors.JujuError, match='went into error status') as exc_info:
+            juju.settle()
+        assert "No module named 'no_such_module_for_this_test'" in str(exc_info.value)
+        assert [d.event.name for d in juju._state.trace] == ['install']
+        assert (app.name, 0) in juju._state.failed
+
+
+@pytest.mark.parametrize('where', ['in-process', 'worker'])
 @pytest.mark.parametrize(
     'call',
     [

@@ -24,6 +24,7 @@ import re
 import shutil
 import sys
 import tempfile
+import traceback
 import types
 import unicodedata
 import weakref
@@ -526,6 +527,45 @@ class _NoCharmRunner(_Runner):
         pass
 
 
+class _ImportFailedRunner(_Runner):
+    """For a charm on disk whose ``src/charm.py`` raised as it was imported.
+
+    Juju runs the script for every hook, so the import fails in every hook,
+    and the unit goes into error at its first one. Each dispatch imports the
+    charm again, as Juju runs the script again, so a hook retried after the
+    cause is gone runs the charm.
+    """
+
+    def __init__(self, app: App, error: Exception):
+        self._app = app
+        self._error = error
+
+    def _runner(self) -> _Runner:
+        """The charm's runner if it imports now, or the import's failure as a failed hook."""
+        self._app._run_in_process()
+        runner = self._app._runner
+        if isinstance(runner, _ImportFailedRunner):
+            error = runner._error
+            text = ''.join(traceback.format_exception(type(error), error, error.__traceback__))
+            raise _HookFailedError(text, error) from error
+        return runner
+
+    def run(self, unit_id: int, event: _Event, state: State, secret_seed: str) -> State:
+        return self._runner().run(unit_id, event, state, secret_seed)
+
+    def run_action(
+        self, unit_id: int, event: _Event, state: State, secret_seed: str, *, skip_checks: bool
+    ) -> _ActionOutcome:
+        try:
+            runner = self._runner()
+        except _HookFailedError as e:
+            return _ActionOutcome(None, {}, [], error=e, stderr=e.traceback)
+        return runner.run_action(unit_id, event, state, secret_seed, skip_checks=skip_checks)
+
+    def close(self) -> None:
+        pass
+
+
 class _IsolatedRunner(_Runner):
     """Runs an on-disk charm in a subprocess, via :class:`IsolatedContext`.
 
@@ -835,11 +875,17 @@ class App:
         if charm_type is None:
             assert self._charm_source is not None
             # The charm import itself runs inside the defaults.
-            with mocking.importing():
-                charm_type = _charm_dispatch.dispatched_charm_type(
-                    self._charm_source,
-                    module_name=f'_ops_testing_charm_{uuid4().hex}',
-                )
+            try:
+                with mocking.importing():
+                    charm_type = _charm_dispatch.dispatched_charm_type(
+                        self._charm_source,
+                        module_name=f'_ops_testing_charm_{uuid4().hex}',
+                    )
+            except _charm_dispatch.CharmScriptError as e:
+                # On Juju the unit goes into error at its first hook, and the
+                # hook is retried, rather than the deploy failing.
+                self._runner = _ImportFailedRunner(self, cast('Exception', e.__cause__))
+                return
             if charm_type is None:
                 # src/charm.py doesn't call ops.main, so Juju would run none of it.
                 self._runner = _NoCharmRunner()

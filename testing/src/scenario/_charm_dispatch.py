@@ -115,11 +115,15 @@ def dispatched_charm_type(
 
     Raises:
         RuntimeError: if the script calls ``ops.main`` with something that
-            isn't a charm class. An exception the script raises propagates,
-            as an import error does.
+            isn't a charm class.
+        CharmScriptError: if the script itself raises, an import error
+            included, with what it raised as the cause.
     """
-    module = _import_charm_module(charm_source, module_name)
-    called = _ops_main_target(charm_source / 'src' / 'charm.py')
+    try:
+        module = _import_charm_module(charm_source, module_name)
+        called = _ops_main_target(charm_source / 'src' / 'charm.py')
+    except Exception as e:
+        raise CharmScriptError(f'{charm_source}/src/charm.py raised {e!r}.') from e
     if called is _NOT_CALLED:
         return None
     if not (isinstance(called, type) and issubclass(called, ops.CharmBase)):
@@ -136,6 +140,13 @@ def dispatched_charm_type(
     if isinstance(found, type) and issubclass(found, ops.CharmBase):
         return found
     return called
+
+
+class CharmScriptError(Exception):
+    """The charm's own script raised while it was being loaded, as Juju would run it.
+
+    On Juju that's a failed hook, so the cause goes to the unit as one.
+    """
 
 
 class _OpsMainCalled(BaseException):
@@ -187,7 +198,12 @@ def _import_charm_module(charm_source: pathlib.Path, module_name: str) -> types.
         raise RuntimeError(f'Cannot load {charm_source}/src/charm.py.')
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        # As the import system does, so that a later import runs it again.
+        del sys.modules[module_name]
+        raise
     return module
 
 

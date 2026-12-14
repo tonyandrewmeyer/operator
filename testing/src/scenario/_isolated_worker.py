@@ -78,15 +78,27 @@ def _run(request: dict[str, Any], charm_cache: dict[str, Any] | None = None) -> 
         # import-time patches are in place when the charm is imported.
         mocking.load()
 
+    event = _state_serde.decode_event(request['event'])
+
     if charm_cache is not None and charm_source in charm_cache:
         charm_type = charm_cache[charm_source]
     else:
-        with mocking.importing() if mocking is not None else contextlib.nullcontext():
-            charm_type = _charm_dispatch.dispatched_charm_type(pathlib.Path(charm_source))
+        try:
+            with mocking.importing() if mocking is not None else contextlib.nullcontext():
+                charm_type = _charm_dispatch.dispatched_charm_type(pathlib.Path(charm_source))
+        except _charm_dispatch.CharmScriptError as e:
+            # On Juju the import fails in the hook, which fails, and the unit
+            # goes into error. A failed import isn't cached, so the next
+            # dispatch (a retry, on Juju) imports the charm again.
+            cause = e.__cause__ or e
+            error = ''.join(traceback.format_exception(type(cause), cause, cause.__traceback__))
+            response: dict[str, Any] = {'error': error, 'hook_failed': True}
+            if event.action is not None:
+                response['action'] = {'results': {}, 'logs': [], 'stderr': error}
+            return response
         if charm_cache is not None:
             charm_cache[charm_source] = charm_type
 
-    event = _state_serde.decode_event(request['event'])
     state_in = _state_serde.decode_state(request['state_in'])
 
     if charm_type is None:

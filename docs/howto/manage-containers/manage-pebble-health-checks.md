@@ -104,7 +104,7 @@ class PostgresCharm(ops.CharmBase):
 
 ## Fetch check status
 
-You can use the [`get_check`](ops.Container.get_check) and [`get_checks`](ops.Container.get_checks) methods to fetch the current status of one check or multiple checks, respectively. The returned [`CheckInfo`](ops.pebble.CheckInfo) objects provide various attributes, most importantly a `status` attribute which will be either `UP` or `DOWN`.
+You can use the [`get_check`](ops.Container.get_check) and [`get_checks`](ops.Container.get_checks) methods to fetch the current status of one check or multiple checks, respectively. The returned [`CheckInfo`](ops.pebble.CheckInfo) objects provide various attributes, most importantly a `status` attribute which will be `UP`, `DOWN`, or `INACTIVE`. A check is `INACTIVE` when it isn't running.
 
 Here is a code example that checks whether the `uptime` check is healthy, and writes an error log if not:
 

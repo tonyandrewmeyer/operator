@@ -32,8 +32,8 @@ Each piece of the system lives in a specific place. Reaching for the wrong one i
 
 The charm and workload containers each have their own filesystem and process space. The charm reaches a workload's Pebble through a Unix socket that Juju mounts into both containers:
 
-- **Workload container** -- The socket is at `/var/lib/pebble/default/pebble.sock`.
-- **Charm container** -- The same socket is mounted at `/charm/<container>/pebble.sock`. The Pebble CLI binary is at `/charm/bin/pebble`.
+- **Workload container** -- The socket is at `/charm/container/pebble.socket`.
+- **Charm container** -- The same socket is mounted at `/charm/containers/<container>/pebble.socket`. The Pebble CLI binary is at `/charm/bin/pebble`.
 
 (k8s-common-failure-modes)=
 ## Common failure modes
@@ -61,7 +61,13 @@ SSH into the workload container and use the Pebble CLI to see what Pebble thinks
 juju ssh --container myapp myapp/0
 ```
 
-All of the examples below assume you're running them inside the workload container, where `pebble` is on the `PATH`. To run them from the charm container instead, see [](#k8s-debug-from-charm-container).
+All of the examples below assume you're running them inside the workload container. The Pebble CLI is at `/charm/bin/pebble`, which isn't on the `PATH`. Add it to the `PATH` first:
+
+```shell
+export PATH=$PATH:/charm/bin
+```
+
+To run the examples from the charm container instead, see [](#k8s-debug-from-charm-container).
 
 ### Read service states
 
@@ -168,7 +174,7 @@ Run Pebble commands against a workload from the charm container, where the workl
 
 ```shell
 juju ssh myapp/0   # connects to the charm container by default
-export PEBBLE_SOCKET=/charm/myapp/pebble.sock   # point at the workload's Pebble
+export PEBBLE_SOCKET=/charm/containers/myapp/pebble.socket   # point at the workload's Pebble
 /charm/bin/pebble services
 /charm/bin/pebble logs
 /charm/bin/pebble exec -- cat /etc/myapp/config.yaml
@@ -202,7 +208,7 @@ apt install busybox-static                          # on your local machine
 pebble push /usr/bin/busybox /charm/bin/busybox     # into the workload container
 pebble exec /charm/bin/busybox sh
 # hostname
-mycharm-0
+myapp-0
 ```
 
 Pushing binaries in modifies the running container. Remove them when you're done, or restart the pod to get back to a clean state.

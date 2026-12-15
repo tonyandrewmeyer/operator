@@ -183,6 +183,8 @@ sudo snap install jhack
 sudo snap connect jhack:dot-local-share-juju snapd
 ```
 
+Some jhack commands, such as `jhack fire`, `jhack sync`, and `jhack script`, can change your model. jhack asks you to confirm before it runs them. To skip the prompt in a development environment, add `--devmode` to the command or set `JHACK_PROFILE=devmode`.
+
 ### Monitor events with `jhack tail`
 
 `jhack tail` watches the Juju log and displays charm events in a colour-coded, formatted table. It is much easier to scan than raw `juju debug-log` output when you want to understand the flow of events:
@@ -231,7 +233,7 @@ jhack script myapp/0 ./inspect_relations.py
 
 ### Inspect relation data with `jhack show-relation`
 
-`jhack show-relation` displays the relation databags for all units involved in a relation:
+`jhack show-relation` displays the relation data for all units involved in a relation:
 
 ```shell
 jhack show-relation myapp:database postgresql:database
@@ -294,6 +296,7 @@ Python's built-in {external+python:func}`breakpoint` also works when `JUJU_DEBUG
 
 ```{note}
 `ops.Framework.breakpoint()` won't trigger during state-transition tests, but the built-in `breakpoint()` will trigger as if `JUJU_DEBUG_AT` was set to `all`.
+```
 
 (remote-debugging-with-vs-code)=
 ## Remote debugging with VS Code

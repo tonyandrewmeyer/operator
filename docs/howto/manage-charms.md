@@ -26,7 +26,8 @@ See more:
 
 Use Charmcraft to quickly initialise your charm project. This generates the
 folder structure, creates placeholder configuration and code files, and
-configures development tooling.
+configures development tooling. Then run `uv lock` to create the lock file
+that tox and Charmcraft use.
 
 See more: {ref}`init-charm`
 
@@ -37,7 +38,8 @@ The Charmcraft profile has configured some commands to help you develop your cha
 
 - Run `tox` to format and lint the code, and run static type checking and the
   charm unit tests.
-- Run `tox -e integration` to run the charm integration tests.
+- Run `tox -e integration` to run the charm integration tests. Pack the charm
+  with `charmcraft pack` first, because the tests deploy the packed charm.
 - Run `tox list` to see the available commands.
 
 ```{admonition} Best practice

@@ -285,6 +285,7 @@ Test the module directly by patching the things it actually calls — `apt`, `su
 
 ```python
 # tests/unit/test_myworkload.py
+import pathlib
 import signal
 
 import pytest

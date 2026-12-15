@@ -74,6 +74,8 @@ In your integration tests themselves, you should define a fixture for your charm
 import os
 import pathlib
 
+import pytest
+
 
 @pytest.fixture(scope='session')
 def charm():
@@ -119,10 +121,13 @@ In your tests, use the fixture like this:
 
 ```python
 # tests/integration/test_charm.py
+import pathlib
+
+import jubilant
 
 
-def test_active(juju: jubilant.Juju, charm_path: pathlib.Path):
-    juju.deploy(charm_path)
+def test_active(juju: jubilant.Juju, charm: pathlib.Path):
+    juju.deploy(charm)
     juju.wait(jubilant.all_active)
 
     # Or wait for just 'mycharm' to be active (ignoring other apps):
@@ -144,7 +149,7 @@ import pytest
 import pytest_jubilant
 
 
-@pytest.mark.fixture(scope='module')
+@pytest.fixture(scope='module')
 def other_model(juju_factory: pytest_jubilant.JujuFactory):
     yield juju_factory.get_juju('other')
 
@@ -170,8 +175,8 @@ APP = 'mycharm'
 
 
 @pytest.mark.juju_setup
-def test_deploy(juju: jubilant.Juju, my_charm: pathlib.Path):
-    juju.deploy(charm_path, APP)
+def test_deploy(juju: jubilant.Juju, charm: pathlib.Path):
+    juju.deploy(charm, APP)
     juju.wait(jubilant.all_active)
     assert ...
 
@@ -182,7 +187,7 @@ def test_some_setup_action(juju: jubilant.Juju):
     assert ...
 
 
-def test_some_repeatable_action(juju.jubilant.Juju):
+def test_some_repeatable_action(juju: jubilant.Juju):
     task = juju.run(f'{APP}/0', 'some-setup-action')
     assert task.results['...'] == '...'
 ```
@@ -198,10 +203,10 @@ import pytest
 
 
 @pytest.fixture(scope='module')
-def app(juju: jubilant.Juju, charm_path: pathlib.Path):
+def app(juju: jubilant.Juju, charm: pathlib.Path):
     my_app_name = 'mycharm'
     juju.deploy(
-        charm_path,
+        charm,
         my_app_name,
         resources={
             'mycharm-image': 'ghcr.io/canonical/...',
@@ -221,6 +226,7 @@ In your tests, you'll need to specify that the test depends on `juju` as well as
 
 ```python
 # tests/integration/test_charm.py
+import jubilant
 
 
 def test_active(juju: jubilant.Juju, app: str):
@@ -331,7 +337,7 @@ It's common to use a `lambda` function to customize the callable or compose mult
 juju.wait(
     lambda status: (
         jubilant.all_active(status, 'mysql', 'redis')
-        and jubilant.all_blocked(status, 'logger'),
+        and jubilant.all_blocked(status, 'logger')
     ),
 )
 ```
@@ -395,7 +401,7 @@ In `pytest-operator` tests, you used `unit.run_action` to run an action. With Ju
 
 ```python
 # pytest-operator
-app = model.applications['postgresl-k8s']
+app = model.applications['postgresql-k8s']
 action = await app.units[0].run_action('get-password', username='operator')
 await action.wait()
 password = action.results['password']

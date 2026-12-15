@@ -30,7 +30,7 @@ sudo snap install --classic concierge
 sudo concierge prepare -p <preset> --extra-snaps astral-uv
 ```
 
-Where `<preset>` is `machine`, `kubernetes`, or another of Concierge's presets. This also installs [uv](https://docs.astral.sh/uv/).
+Where `<preset>` is `machine`, `k8s`, or another of Concierge's presets. This also installs [uv](https://docs.astral.sh/uv/).
 
 Next, use uv to install tox:
 
@@ -179,6 +179,7 @@ Add this test in your integration test file:
 import pathlib
 
 import jubilant
+import pytest
 
 
 @pytest.mark.juju_setup
@@ -245,9 +246,12 @@ To interact with the workload, you need to have access to it. This is dependent 
 You can get information from your application or unit addresses using `juju.status()`. That way, if your application exposes a public address you can reference it. You can also try to connect to a unit address or public address.
 
 ```python
+import requests
+
+
 def test_workload_connectivity(charm: pathlib.Path, juju: jubilant.Juju):
     status = juju.status()
-    app_address = status.applications['my_app'].address
+    address = status.apps['my_app'].address
     # Or you can try to connect to a concrete unit
     # address = status.apps["my_app"].units["my_app/0"].public_address
     # address = status.apps["my_app"].units["my_app/0"].address
@@ -298,6 +302,9 @@ See more: {external+juju:ref}`Juju offers <manage-offers>`, {external+juju:ref}`
 Here's how an integration can deploy a bundle with the current charm:
 
 ```python
+import tempfile
+
+
 def test_deploy_bundle(charm: pathlib.Path, juju: jubilant.Juju):
     # Bundle definition with the charm under test:
     bundle_yaml = f"""
@@ -309,7 +316,7 @@ applications:
     channel: edge
     scale: 1
   my-app:
-    charm: ./{charm}
+    charm: {charm}
     ...
 relations:
 - - ca:certificates
@@ -318,7 +325,7 @@ relations:
     """.strip()
 
     # Note that Juju from a snap doesn't have access to /tmp.
-    with NamedTemporaryFile(dir='.') as f:
+    with tempfile.NamedTemporaryFile('w', dir='.', suffix='.yaml') as f:
         f.write(bundle_yaml)
         f.flush()
         juju.deploy(f.name)
@@ -553,7 +560,7 @@ In CI, you can use `--juju-dump-logs` with `actions/upload-artifact` to make `ju
 
 ## Generate crash dumps
 
-To generate crash dumps, you need the `juju-crashdump` tool .
+To generate crash dumps, you need the `juju-crashdump` tool.
 
 You can install it with `sudo snap install --classic juju-crashdump`.
 

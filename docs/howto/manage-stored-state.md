@@ -185,8 +185,6 @@ to wait until later events, like `start`, to store and retrieve data.
 
 ### Test the feature
 
-See first: {ref}`write-unit-tests-for-a-charm`
-
 You'll want to add unit tests.
 
 For integration tests: stored state isn't a feature, it's functionality that

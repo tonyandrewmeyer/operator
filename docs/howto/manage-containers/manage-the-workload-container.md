@@ -109,11 +109,8 @@ class PauseCharm(ops.CharmBase):
         # framework to reference the container, add layers, or interact with
         # providers/consumers easily.
         self.name = 'pause'
-        # This event is dynamically determined from the service name
-        # in ops.pebble.Layer
-        #
-        # If you set self.name as above and use it in the layer definition following this
-        # example, the event will be <self.name>_pebble_ready
+        # The event name comes from the container name in charmcraft.yaml.
+        # For a container called 'pause', the event is pause_pebble_ready.
         framework.observe(
             self.on.pause_pebble_ready, self._on_pause_pebble_ready
         )
@@ -188,9 +185,9 @@ def _on_config_changed(self, event: ops.ConfigChangedEvent) -> None:
         logging.info("Updated pause service")
         # All is well, set an ActiveStatus
         self.unit.status = ops.ActiveStatus()
-    except ops.pebble.PathError, ops.pebble.ProtocolError, ops.pebble.ConnectionError:
+    except (ops.pebble.PathError, ops.pebble.ProtocolError, ops.pebble.ConnectionError):
         # handle errors (for example: the container might not be ready yet)
-        .....
+        ...
 ```
 
 In this example, each time a `config-changed` event is fired, a new overlay layer is created that only includes the environment config, populated using the charm’s config. Pebble will ensure that that the application is only restarted if the configuration has changed.
@@ -308,8 +305,9 @@ class MyCharm(ops.CharmBase):
             container.stop('mysql')
             do_mysql_backup()
             container.start('mysql')
-        except ops.pebble.ProtocolError, ops.pebble.PathError, ops.pebble.ConnectionError:
+        except (ops.pebble.ProtocolError, ops.pebble.PathError, ops.pebble.ConnectionError):
             # handle Pebble errors
+            ...
 ```
 
 It's not an error to start a service that's already started, or stop one that's already stopped. These actions are *idempotent*, meaning they can safely be performed more than once, and the service will remain in the same state.
@@ -544,9 +542,9 @@ process.wait()
 That will produce the following logs:
 
 ```
-Output: 'one\n'
-Output: '2\n'
-Output: 'THREE\n'
+Output: one
+Output: 2
+Output: THREE
 ```
 
 Caution: it's easy to get threading wrong and cause deadlocks, so it's best to use `wait_output` or pass file-like objects to `exec` instead if possible.
@@ -585,7 +583,11 @@ drwxrwxr-x    - ubuntu ubuntu 18 jan 12:06 -- lib
 
 
 class MyCharm(ops.CharmBase):
-    def _on_start(self, _):
+    def __init__(self, framework: ops.Framework):
+        super().__init__(framework)
+        framework.observe(self.on['foo'].pebble_ready, self._on_pebble_ready)
+
+    def _on_pebble_ready(self, _):
         foo = self.unit.get_container('foo')
         proc = foo.exec(['ls', '-ll'])
         proc.stdin.write('...')
@@ -597,7 +599,7 @@ def test_pebble_exec():
     container = testing.Container(
         name='foo',
         execs={
-            scenario.Exec(
+            testing.Exec(
                 command_prefix=['ls'],
                 return_code=0,
                 stdout=LS_LL,
@@ -654,7 +656,7 @@ assert that the charm adds an additional layer.
 def test_add_layer():
     ctx = testing.Context(MyCharm)
     layer = testing.layer_from_rockcraft('../rock/rockcraft.yaml')
-    container_in = testing.Container('workload', layers=[layer])
+    container_in = testing.Container('workload', can_connect=True, layers={'rock': layer})
     state_in = testing.State(containers={container_in})
     state_out = ctx.run(ctx.on.pebble_ready(container_in), state_in)
     container_out = state_out.get_container(container_in.name)

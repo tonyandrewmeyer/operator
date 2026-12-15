@@ -124,7 +124,7 @@ class MyDatabaseCharm(ops.CharmBase):
             'password': 'admin',
         }
         secret = self.app.add_secret(
-            content, label='secret-for-webserver-app', rotate=SecretRotate.DAILY
+            content, label='secret-for-webserver-app', rotate=ops.SecretRotate.DAILY
         )
 
     def _on_secret_rotate(self, event: ops.SecretRotateEvent):
@@ -315,7 +315,7 @@ class MyDatabaseCharm(ops.CharmBase):
         }
         secret = self.app.add_secret(content, label='secret-for-webserver-app')
         secret.grant(event.relation)
-        event.relation.data[event.unit]['secret-id'] = secret.id
+        event.relation.data[self.app]['secret-id'] = secret.id
 ```
 
 If a secret has been labelled in this way, the charm can retrieve the secret object at any time by calling `get_secret` with the "label" argument. This way, a charm can perform any secret management operation even if all it knows is the label. The secret ID is normally only used to exchange a reference to the secret *between* applications. Within a single application, all you need is the secret label.
@@ -401,7 +401,7 @@ Once that's in place, the Juju user must:
 
 1. Create the secret: `juju add-secret my-secret key=value`
 2. Grant it to the application: `juju grant-secret my-secret <app-name>`
-3. Set the configuration option to the secret URI that `secret-add` returned: `juju config <app-name> <secret-option>=<secret-uri>`
+3. Set the configuration option to the secret URI that `juju add-secret` returned: `juju config <app-name> <secret-option>=<secret-uri>`
 
 ```{important}
 `juju grant-secret` does **not** trigger an event to notify the charm. The charm only learns about the secret when the user sets the configuration option (which triggers `config-changed`) or when the user updates the secret content (which triggers `secret-changed`). Make sure you grant access **before** changing the configuration, or the charm will fail to access it on config-changed, and will not know to retry.
@@ -442,6 +442,8 @@ class MyCharm(ops.CharmBase):
 The only event a user-secret observer receives is `secret-changed`, triggered when the user updates the secret content (for example, with `juju update-secret`). Unlike charm secrets, user secrets have no rotate, expire, or remove lifecycle. The Juju user is responsible for managing the secret lifecycle.
 
 ## Write tests for your charm
+
+See first: {ref}`write-unit-tests-for-a-charm`
 
 Provide mocked secret content to your charm tests using [](ops.testing.Secret)
 objects. For example:

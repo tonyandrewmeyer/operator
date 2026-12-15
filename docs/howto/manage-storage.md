@@ -233,7 +233,7 @@ assert (
 ```
 
 If a charm requests adding more storage instances while handling some event, you
-can inspect that from the `Context.requested_storage` API.
+can inspect that from the `Context.requested_storages` API.
 
 ```python
 ctx = testing.Context(MyCharm)

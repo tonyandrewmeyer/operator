@@ -112,7 +112,7 @@ def _on_db_relation_created(self, event: ops.RelationCreatedEvent):
         return
     credentials = self.create_database(event.app.name)
     data = DatabaseProviderAppData(credentials=credentials)
-    relation.save(data, event.app)
+    event.relation.save(data, self.app)
 ```
 
 See more: [](ops.Relation.save)
@@ -141,7 +141,7 @@ Now, in the body of the charm definition, define the event handler. In this exam
 def _on_smtp_relation_joined(self, event: ops.RelationJoinedEvent):
     smtp_credentials_secret_id = self.create_smtp_user(event.unit.name)
     data = SMTPProviderUnitData(smtp_credentials=smtp_credentials_secret_id)
-    relation.save(data, event.unit)
+    event.relation.save(data, self.unit)
 ```
 
 See more: [](ops.RelationJoinedEvent)
@@ -180,23 +180,23 @@ Once your charm has the relation object, it can be used in exactly the same way 
 Now, in the body of the charm definition, define the holistic event handler. In this example, we check if the relation exists yet, and for a provided secret using the ID provided in the relation data, and if we have both of those then we push that into a workload configuration:
 
 ```python
-def _update_configuration(self, _: ops.Eventbase):
+def _update_configuration(self, _: ops.EventBase):
     # This handles secret-changed and relation-changed.
     db_relation = self.model.get_relation('db')
     if not db_relation:
         # We're not integrated with the database charm yet.
         return
-    data = db_relation.load(DatabaseProviderAppData, self.app)
+    data = db_relation.load(DatabaseProviderAppData, db_relation.app)
     secret_id = data.credentials
     if not secret_id:
         # The credentials haven't been added to the relation by the remote app yet.
         return
-    secret_contents = self.model.get_secret(id=secret_id).get_contents(
+    secret_contents = self.model.get_secret(id=secret_id).get_content(
         refresh=True
     )
     self.push_configuration(
-        username=secret['username'],
-        password=secret['password'],
+        username=secret_contents['username'],
+        password=secret_contents['password'],
     )
 ```
 
@@ -238,7 +238,7 @@ Or the remote leader databag:
 
 ```python
 def _on_database_relation_changed(self, event: ops.RelationChangedEvent):
-    remote_app_databag = event.relation.data[relation.app]
+    remote_app_databag = event.relation.data[event.relation.app]
 ```
 
 Or the local application databag:
@@ -287,7 +287,7 @@ Now, in the body of the charm definition, define the event handler. For example:
 
 ```python
 def _on_db_relation_broken(self, event: ops.RelationBrokenEvent):
-    if not self.is_leader():
+    if not self.unit.is_leader():
         return
     self.drop_database(event.app.name)
 ```
@@ -298,6 +298,8 @@ See more: [](ops.RelationBrokenEvent)
 ## Test the feature
 
 ### Write unit tests
+
+See first: {ref}`write-unit-tests-for-a-charm`
 
 For each relation event that your charm observes, write at least one test.
 Create a `Relation` object that defines the relation, include that in the input
@@ -315,7 +317,7 @@ state_out = ctx.run(
 )
 assert (
     'smtp_credentials'
-    in state_out.get_relation(relation.id).remote_units_data[1]
+    in state_out.get_relation(relation.id).local_unit_data
 )
 ```
 
@@ -337,7 +339,7 @@ relation = testing.PeerRelation(
 ```
 
 Be mindful when using `PeerRelation` not to include the current unit's ID in
-`peers_data` or `peers_ids`. To mock the current unit's peer data, set it in
+`peers_data`. To mock the current unit's peer data, set it in
 `local_unit_data` as with other relation types.
 
 To declare a subordinate relation, you should use
@@ -349,10 +351,6 @@ that, `SubordinateRelation`, compared to `Relation`, always talks in terms of
 - `Relation.remote_units_data` becomes `SubordinateRelation.remote_unit_data`
   taking a single `dict[str, str]`. The remote unit ID can be provided as a
   separate argument.
-- `Relation.remote_unit_ids` becomes `SubordinateRelation.remote_unit_id`
-  (a single ID instead of a list of IDs)
-- `Relation.remote_units_data` becomes `SubordinateRelation.remote_unit_data`
-  (a single databag instead of a mapping from unit IDs to databags)
 
 ```python
 relation = testing.SubordinateRelation(

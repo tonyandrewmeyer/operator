@@ -85,7 +85,7 @@ See first: {ref}`write-integration-tests-for-a-charm`
 
 To verify that setting the workload version works correctly in an integration test, get the status
 of the model, and check the `workload_version` attribute of the unit. In your
-`tests/integration/test_charm.py` file, replace the `test_build_and_deploy` test
+`tests/integration/test_charm.py` file, replace the `test_deploy` test
 that `charmcraft init` provides, and add a new test that verifies the workload
 version is set. For example:
 
@@ -99,7 +99,7 @@ import pytest
 @pytest.mark.juju_setup
 def test_deploy(charm: pathlib.Path, juju: jubilant.Juju):
     """Deploy the charm under test."""
-    juju.deploy(f'./{charm}')
+    juju.deploy(charm)
     juju.wait(jubilant.all_active)
 
 

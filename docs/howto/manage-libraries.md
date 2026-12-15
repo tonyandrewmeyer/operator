@@ -39,7 +39,7 @@ def test_ready_event():
     state_in = testing.State(secrets={secret})
 
     state_out = ctx.run(
-        ctx.on.custom(DatabaseRequirer, credential_secret=secret), state_in
+        ctx.on.custom(DatabaseRequirer.on.ready, credential_secret=secret), state_in
     )
 
     assert ...
@@ -67,6 +67,11 @@ For example, suppose you have a charm library wrapping a relation endpoint. The 
 In this example, you have a `DatabaseRequirer` object, and the charm using it is interested in knowing when the database is ready. Take an `endpoint` argument in `DatabaseRequirer` so that the charm using the library can name the relation whatever they like in `charmcraft.yaml` and pass the name through to the requirer. Then have `DatabaseRequirer` observe the caller-supplied endpoint rather than a hard-coded one. Your `lib/charms/my_charm/v0/my_lib.py` file will be:
 
 ```python
+from typing import Any
+
+import ops
+
+
 class DatabaseReadyEvent(ops.EventBase):
     """Event representing that the database is ready."""
 
@@ -126,7 +131,7 @@ the library, and that no events are unexpectedly emitted.
 import pytest
 import ops
 from ops import testing
-from lib.charms.my_charm.v0.my_lib import DatabaseReadyEvent, DatabaseRequirer
+from charms.my_charm.v0.my_lib import DatabaseReadyEvent, DatabaseRequirer
 
 
 class MyTestCharm(ops.CharmBase):
@@ -179,7 +184,7 @@ had hard-coded the endpoint name and ignored the `endpoint` argument, no
 import pytest
 import ops
 from ops import testing
-from lib.charms.my_charm.v0.my_lib import DatabaseReadyEvent, DatabaseRequirer
+from charms.my_charm.v0.my_lib import DatabaseReadyEvent, DatabaseRequirer
 
 
 @pytest.fixture(params=['foo', 'bar'])
@@ -230,7 +235,7 @@ add a test in your `tests/unit/test_my_lib.py` file:
 ```python
 def test_ready_event():
     ctx = testing.Context(MyTestCharm, meta=MyTestCharm.META)
-    relation = testing.Relation('database')
+    relation = testing.Relation('my-relation')
     secret = testing.Secret({'username': 'admin', 'password': 'admin'})
     state_in = testing.State(relations={relation}, secrets={secret})
     ctx.run(ctx.on.relation_changed(relation), state_in)

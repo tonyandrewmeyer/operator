@@ -9,12 +9,12 @@ the charm itself open a port.
 
 ## Implement the feature
 
-Use [](ops.Unit.set_ports) to to declare which ports should be open. For
+Use [](ops.Unit.set_ports) to declare which ports should be open. For
 example, to set an open TCP port based on a configuration value, do the
 following in your `config-changed` observer in `src/charm.py`:
 
 ```python
-def _on_holistic_handler(self, _: ops.EventBase):
+def _on_config_changed(self, _: ops.ConfigChangedEvent):
     port = cast(int, self.config['server-port'])
     self.unit.set_ports(port)
 ```
@@ -71,7 +71,7 @@ def is_port_open(host: str, port: int) -> bool:
 
 
 def test_open_ports(juju: jubilant.Juju):
-    """Verify that setting the server-port in the charm's opens that port.
+    """Verify that setting the server-port in the charm's config opens that port.
 
     Assert blocked status in case of port 22 and active status for others.
     """

@@ -101,10 +101,9 @@ This API for testing was previously called 'Scenario'.
    :special-members: __call__
 .. autoclass:: ops.testing.DeferredEvent
 .. autoclass:: ops.testing.ErrorStatus
-.. The empty parentheses give Event an empty signature, so that the docs don't
-   advertise its constructor, which isn't public.
-   Charm tests should get Events from ctx.on.
-.. autoclass:: ops.testing.Event()
+.. Event's constructor isn't public (charm tests should get Events from ctx.on),
+   so private_constructors in conf.py gives it an empty signature.
+.. autoclass:: ops.testing.Event
 .. autoclass:: ops.testing.Exec
 .. autoclass:: ops.testing.ICMPPort
 .. autoclass:: ops.testing.JujuLogLine

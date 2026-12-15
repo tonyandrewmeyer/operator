@@ -376,6 +376,39 @@ autodoc_default_options = {
 # This value stacks args vertically if a signature is too long.
 maximum_signature_line_length = 80
 
+# Classes whose constructors aren't public API: charms and tests get instances
+# from ops rather than constructing them. Their signatures are shown empty, so
+# that the reference docs don't advertise the constructor arguments. The class
+# docstring says where to get an instance instead.
+# This is done here rather than with `.. autoclass:: name()` because most of
+# ops is documented with automodule.
+private_constructors = {
+    "ops.Application",
+    "ops.BindingMapping",
+    "ops.ConfigData",
+    "ops.Container",
+    "ops.Model",
+    "ops.MultiPushPullError",
+    "ops.Network",
+    "ops.NetworkInterface",
+    "ops.Relation",
+    "ops.RelationData",
+    "ops.RelationMeta",
+    "ops.Secret",
+    "ops.Unit",
+    "ops.pebble.ExecProcess",
+    "ops.testing.Event",
+    "ops.testing.Manager",
+    "ops.testing.Port",
+}
+
+
+def hide_private_constructor(app, what, name, obj, options, signature, return_annotation):
+    if what in ("class", "exception") and name in private_constructors:
+        return "()", None
+    return None
+
+
 # -- General configuration ---------------------------------------------------
 
 # If true, Sphinx will warn about all references where the target
@@ -534,6 +567,7 @@ class JujuRemoved(JujuVersion):
 
 
 def setup(app):
+    app.connect("autodoc-process-signature", hide_private_constructor)
     app.add_directive("jujuadded", JujuAdded)
     app.add_directive("jujuchanged", JujuChanged)
     app.add_directive("jujuremoved", JujuRemoved)

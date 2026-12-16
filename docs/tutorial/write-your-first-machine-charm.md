@@ -685,7 +685,7 @@ Each test depends on two fixtures:
 - `charm` - The `.charm` file to deploy. Only `test_deploy` uses `charm`, but it's helpful for each test to depend on `charm`. This ensures that each test fails immediately if a `.charm` file isn't available. This fixture is defined in `tests/integration/conftest.py`.
 - `juju` - A Jubilant object for interacting with a temporary Juju model. This fixture is provided by the `pytest-jubilant` plugin.
 
-The `juju` fixture is module-scoped. In other words, each test in `test_charm.py` affects the state of the same Juju model. This means that the order of the tests is significant. This also explains why we reset `slug` at the end of `test_block_on_invalid_config` - to ensure that any subsequent test could assume an unblocked charm.
+The `juju` fixture is module-scoped. In other words, each test in `test_charm.py` affects the state of the same Juju model. This means that the order of the tests is significant. This also explains why `test_block_on_invalid_config` ends by resetting `slug` and waiting for the charm to go back to active status - to ensure that any subsequent test could assume an unblocked charm.
 
 If you wanted isolated tests, you could change `juju` to be function-scoped (pytest's default scope) and deploy the `.charm` file at the beginning of each test. However, this would slow down the tests.
 

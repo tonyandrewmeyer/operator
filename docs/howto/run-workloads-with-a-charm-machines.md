@@ -406,6 +406,7 @@ def test_blocks_on_invalid_config(juju: jubilant.Juju):
     juju.config('myworkload', {'slug': 'not/valid'})
     juju.wait(jubilant.all_blocked)
     juju.config('myworkload', reset='slug')
+    juju.wait(jubilant.all_active)
 ```
 
 The `juju` fixture from `pytest-jubilant` creates a temporary model per test file and tears it down afterwards. You supply a `charm` fixture that locates the packed `.charm` file. For an example, see [`conftest.py` in machine-tinyproxy's integration tests](https://github.com/canonical/operator/blob/main/examples/machine-tinyproxy/tests/integration/conftest.py).

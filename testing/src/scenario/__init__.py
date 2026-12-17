@@ -110,6 +110,8 @@ from .state import (
     UnitID,
     UnknownStatus,
     WaitingStatus,
+    decode_relation_data,
+    encode_relation_data,
     layer_from_rockcraft,
 )
 
@@ -158,5 +160,7 @@ __all__ = [
     'UnitID',
     'UnknownStatus',
     'WaitingStatus',
+    'decode_relation_data',
+    'encode_relation_data',
     'layer_from_rockcraft',
 ]

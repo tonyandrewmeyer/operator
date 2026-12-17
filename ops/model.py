@@ -1865,19 +1865,7 @@ class Relation:
             An instance of the data class that was provided as ``cls`` with the
             current relation data values.
         """
-        try:
-            fields = _charm._juju_fields(cls)
-        except ValueError:
-            fields = None
-        data: dict[str, Any] = copy.deepcopy(kwargs)
-        if decoder is None:
-            decoder = json.loads
-        for key, value in sorted(self.data[src].items()):
-            if fields is None:
-                data[key] = decoder(value)
-            elif key in fields:
-                data[fields[key]] = decoder(value)
-        return cls(*args, **data)
+        return _decode_relation_data(cls, self.data[src], *args, decoder=decoder, **kwargs)
 
     def save(
         self,
@@ -1942,40 +1930,78 @@ class Relation:
             RelationDataAccessError: if the charm does not have permission to
                 write to the relation data.
         """
-        if encoder is None:
-            encoder = json.dumps
+        self.data[dst].update(_encode_relation_data(obj, encoder=encoder))
 
-        # Determine the fields, which become the Juju keys, and the values for
-        # each field.
-        fields: dict[str, str] = {}  # Class attribute name: Juju key.
-        if dataclasses.is_dataclass(obj):
-            assert not isinstance(obj, type)  # dataclass instance, not class.
-            for field in dataclasses.fields(obj):
-                alias = field.metadata.get('alias', field.name)
-                fields[field.name] = alias
-            values = dataclasses.asdict(obj)
-        elif hasattr(obj.__class__, 'model_fields'):
-            # Pydantic models:
-            for name, field in obj.__class__.model_fields.items():  # type: ignore
-                # Pydantic takes care of aliasing. Use the key that model_dump(by_alias=True) uses.
-                key = field.serialization_alias or field.alias or name  # type: ignore
-                fields[key] = key
-            values = obj.model_dump(mode='json', by_alias=True, exclude_defaults=False)  # type: ignore
-        else:
-            # If we could not otherwise determine the fields for the class,
-            # store all the fields that have type annotations. If a charm needs
-            # a more specific set of fields, then it should use a dataclass or
-            # Pydantic model instead.
-            fields = {k: k for k in get_type_hints(obj.__class__)}
-            values = {field: getattr(obj, field) for field in fields}
 
-        # Encode each value, and then pass it over to Juju.
-        # Missing values are erased from the databag using empty string values.
-        data = {
-            field: encoder(values[attr]) if attr in values else ''
-            for attr, field in sorted(fields.items())
-        }
-        self.data[dst].update(data)
+def _decode_relation_data(
+    cls: type[_T],
+    data: Mapping[str, str],
+    /,
+    *args: Any,
+    decoder: Callable[[str], Any] | None = None,
+    **kwargs: Any,
+) -> _T:
+    """Decode raw Juju relation data into an instance of ``cls``.
+
+    This is the shared implementation of :meth:`Relation.load` and
+    :func:`ops.testing.decode_relation_data`.
+    """
+    try:
+        fields = _charm._juju_fields(cls)
+    except ValueError:
+        fields = None
+    init_kwargs: dict[str, Any] = copy.deepcopy(kwargs)
+    if decoder is None:
+        decoder = json.loads
+    for key, value in sorted(data.items()):
+        if fields is None:
+            init_kwargs[key] = decoder(value)
+        elif key in fields:
+            init_kwargs[fields[key]] = decoder(value)
+    return cls(*args, **init_kwargs)
+
+
+def _encode_relation_data(
+    obj: object, *, encoder: Callable[[Any], str] | None = None
+) -> dict[str, str]:
+    """Encode the fields of ``obj`` as raw Juju relation data.
+
+    This is the shared implementation of :meth:`Relation.save` and
+    :func:`ops.testing.encode_relation_data`.
+    """
+    if encoder is None:
+        encoder = json.dumps
+
+    # Determine the fields, which become the Juju keys, and the values for
+    # each field.
+    fields: dict[str, str] = {}  # Class attribute name: Juju key.
+    if dataclasses.is_dataclass(obj):
+        assert not isinstance(obj, type)  # dataclass instance, not class.
+        for field in dataclasses.fields(obj):
+            alias = field.metadata.get('alias', field.name)
+            fields[field.name] = alias
+        values = dataclasses.asdict(obj)
+    elif hasattr(obj.__class__, 'model_fields'):
+        # Pydantic models:
+        for name, field in obj.__class__.model_fields.items():  # type: ignore
+            # Pydantic takes care of aliasing. Use the key that model_dump(by_alias=True) uses.
+            key = field.serialization_alias or field.alias or name  # type: ignore
+            fields[key] = key
+        values = obj.model_dump(mode='json', by_alias=True, exclude_defaults=False)  # type: ignore
+    else:
+        # If we could not otherwise determine the fields for the class,
+        # store all the fields that have type annotations. If a charm needs
+        # a more specific set of fields, then it should use a dataclass or
+        # Pydantic model instead.
+        fields = {k: k for k in get_type_hints(obj.__class__)}
+        values = {field: getattr(obj, field) for field in fields}
+
+    # Encode each value. Missing values are encoded as empty strings, which
+    # erase the key when the data is passed to Juju.
+    return {
+        field: encoder(values[attr]) if attr in values else ''
+        for attr, field in sorted(fields.items())
+    }
 
 
 class RelationData(Mapping[Unit | Application, 'RelationDataContent']):

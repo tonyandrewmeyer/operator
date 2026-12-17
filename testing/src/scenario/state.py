@@ -9,6 +9,7 @@ import copy
 import dataclasses
 import datetime
 import inspect
+import json
 import pathlib
 import random
 import re
@@ -1509,6 +1510,93 @@ def layer_from_rockcraft(path: pathlib.Path | str) -> pebble.Layer:
         'checks': rockcraft.get('checks', {}),
     }
     return pebble.Layer(layer_dict)
+
+
+_T = TypeVar('_T')
+
+
+def encode_relation_data(
+    obj: object,
+    *,
+    encoder: Callable[[Any], str] | None = None,
+) -> dict[str, str]:
+    """Encode an object as relation data, the way :meth:`ops.Relation.save` does.
+
+    Use this to build the relation data for a :class:`Relation` from a data
+    class, rather than calling :func:`json.dumps` on each value. For example::
+
+        relation = testing.Relation(
+            'db',
+            remote_app_data=testing.encode_relation_data(
+                DatabaseData(endpoint='10.0.0.1:5432', username='app')
+            ),
+        )
+
+    For dataclasses and Pydantic ``BaseModel`` subclasses, only the class's
+    fields are encoded, and fields with an alias are stored under the alias,
+    exactly as :meth:`ops.Relation.save` does. For a mapping, each value is
+    encoded and stored under its key. For other classes, all of the object's
+    attributes that have a class type annotation are encoded.
+
+    Args:
+        obj: The object to encode, typically a Pydantic ``BaseModel`` instance,
+            a dataclass instance, or a mapping.
+        encoder: An optional callable that will be used to encode each value.
+            If not provided, :func:`json.dumps` will be used.
+
+    Returns:
+        A dictionary of relation data, suitable for passing to a
+        :class:`Relation` as ``local_app_data``, ``remote_app_data``, and so on.
+    """
+    if isinstance(obj, Mapping):
+        if encoder is None:
+            encoder = json.dumps
+        return {str(key): encoder(value) for key, value in obj.items()}  # type: ignore
+    return ops.model._encode_relation_data(obj, encoder=encoder)
+
+
+def decode_relation_data(
+    cls: type[_T],
+    data: Mapping[str, str],
+    /,
+    *args: Any,
+    decoder: Callable[[str], Any] | None = None,
+    **kwargs: Any,
+) -> _T:
+    """Decode relation data into an object, the way :meth:`ops.Relation.load` does.
+
+    Use this to check the relation data in the output state, rather than
+    calling :func:`json.loads` on each value. For example::
+
+        state_out = ctx.run(ctx.on.relation_changed(relation), state_in)
+        relation_out = state_out.get_relation(relation.id)
+        data = testing.decode_relation_data(DatabaseData, relation_out.local_app_data)
+        assert data.username == 'app'
+
+    Pass ``dict`` as ``cls`` to get a plain dictionary of decoded values::
+
+        data = testing.decode_relation_data(dict, relation_out.local_app_data)
+        assert data == {'username': 'app'}
+
+    For dataclasses and Pydantic ``BaseModel`` subclasses, only keys that match
+    a field (or a field's alias) are passed to the class. For other classes,
+    every key is passed. Any additional positional or keyword arguments are
+    passed through to ``cls``.
+
+    Args:
+        cls: A class, typically a Pydantic ``BaseModel`` subclass or a
+            dataclass, that accepts the relation data as keyword arguments.
+        data: The relation data to decode, such as a :class:`Relation`'s
+            ``local_app_data``.
+        decoder: An optional callable that will be used to decode each value.
+            If not provided, :func:`json.loads` will be used.
+        args: Positional arguments to pass through to ``cls``.
+        kwargs: Keyword arguments to pass through to ``cls``.
+
+    Returns:
+        An instance of ``cls`` built from the decoded relation data.
+    """
+    return ops.model._decode_relation_data(cls, data, *args, decoder=decoder, **kwargs)
 
 
 _RawStatusLiteral = Literal[

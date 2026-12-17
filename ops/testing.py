@@ -118,6 +118,8 @@ try:
         UnitID,
         UnknownStatus,
         WaitingStatus,
+        decode_relation_data,
+        encode_relation_data,
         errors,
         layer_from_rockcraft,
     )
@@ -170,6 +172,8 @@ else:
         'UnitID',
         'UnknownStatus',
         'WaitingStatus',
+        'decode_relation_data',
+        'encode_relation_data',
         'errors',
         'layer_from_rockcraft',
     ])

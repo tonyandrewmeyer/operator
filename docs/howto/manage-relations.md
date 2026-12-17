@@ -319,6 +319,27 @@ assert (
 )
 ```
 
+If your charm uses [](ops.Relation.load) and [](ops.Relation.save), use
+[](ops.testing.encode_relation_data) to build the relation data from the same
+data class, and [](ops.testing.decode_relation_data) to read the output data
+back into it. This avoids calling `json.dumps` and `json.loads` for each field.
+For example:
+
+```python
+relation = testing.Relation(
+    endpoint='db',
+    remote_app_data=testing.encode_relation_data(
+        DatabaseRequirerData(database='app', username='app-user')
+    ),
+)
+state_out = ctx.run(
+    ctx.on.relation_changed(relation), testing.State(leader=True, relations={relation})
+)
+local_app_data = state_out.get_relation(relation.id).local_app_data
+data = testing.decode_relation_data(DatabaseProviderData, local_app_data)
+assert data.endpoint == 'db.example.com:5432'
+```
+
 See more: [](ops.testing.RelationBase)
 
 To declare a peer relation, you should use [](ops.testing.PeerRelation). The

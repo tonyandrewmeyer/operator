@@ -140,3 +140,5 @@ This API for testing was previously called 'Scenario'.
 .. autoclass:: ops.testing.errors.NoObserverError
 .. autoclass:: ops.testing.errors.BadOwnerPath
 .. autofunction:: ops.testing.layer_from_rockcraft
+.. autofunction:: ops.testing.encode_relation_data
+.. autofunction:: ops.testing.decode_relation_data

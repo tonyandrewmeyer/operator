@@ -59,7 +59,7 @@ env:
   # commit v1.1.0 was tagged at, so the tool is the one the list was written
   # for: bump them together. 1.2.0 is the first with compare's --title,
   # --recheck and --fixes.
-  HYRUM: hyrum==1.2.0
+  HYRUM: hyrum @ git+https://github.com/tonyandrewmeyer/hyrum@bdb17c23d8f6e3a0f6f5ee159396780f607b9b11
   HYRUM_CHARM_LIST: >-
     https://raw.githubusercontent.com/canonical/hyrum/9a395210bc85122ca3d5b3577851498ee12cae4d/charm-list/charms.csv
 

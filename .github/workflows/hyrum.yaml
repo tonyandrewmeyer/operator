@@ -66,7 +66,9 @@ env:
 jobs:
   check:
     name: Hyrum (${{ matrix.side }})
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: from 26.04, the system Python is 3.14, which many charms'
+    # pinned dependencies don't support yet.
+    runs-on: ubuntu-24.04
     # A job can run for six hours. If a side comes close, split the charm
     # list across more jobs with hyrum's --repo filter. In a trial run, the
     # slower side took about 75 minutes.
@@ -201,7 +203,8 @@ jobs:
     name: Run the changed charms again
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.changed != '0' && needs.changes.outputs.changed != '' }}
-    runs-on: ubuntu-latest
+    # The same as the check job, so that the results can be compared.
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
       contents: read

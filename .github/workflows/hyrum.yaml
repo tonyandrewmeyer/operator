@@ -9,16 +9,22 @@ name: Hyrum
 # A charm whose tests pass against the last release and fail against the
 # release branch is a charm the release would break, which is what this is
 # for. Charms that fail against both are only noise here, and hyrum's compare
-# leaves them out of the changes.
+# folds them away. The charms that changed are run again, both sides on one
+# runner, so that a flaky test or a difference between runners isn't reported
+# as a break, and their repositories are searched for pull requests that
+# mention this repository, which are likely fixes already proposed.
 #
 # Worth knowing:
 #
 # - The two check jobs run every charm's test suite, which is third-party
 #   code. They can read this repository and nothing else: no secrets, no
 #   environment, no write access, and they hand on only the results files.
-#   The compare job runs hyrum on the two results files, with no token
-#   permissions. The comment job, the only one that can write, runs neither
-#   charm code nor hyrum: it posts the file the compare job wrote.
+#   The recheck job runs the charms that changed again, under the same
+#   limits. The changes and compare jobs run hyrum on the results files, with
+#   no token permissions. The fixes job runs neither charm code nor hyrum,
+#   and only searches public pull requests. The comment job, the only one
+#   that can write, runs neither charm code nor hyrum: it posts the file the
+#   compare job wrote.
 # - ops-scenario and ops-tracing come from the same ref as ops: hyrum rewrites
 #   the `testing` and `tracing` extras to the matching subdirectories.
 # - The build packages are the ones hyrum's own workshop installs, so that a
@@ -51,8 +57,9 @@ env:
   # Pinned so that a run is repeatable, and so that the code that runs the
   # charms is the code that was reviewed here. The charm list is from the
   # commit v1.1.0 was tagged at, so the tool is the one the list was written
-  # for: bump them together.
-  HYRUM: hyrum==1.1.0
+  # for: bump them together. 1.2.0 is the first with compare's --title,
+  # --recheck and --fixes.
+  HYRUM: hyrum==1.2.0
   HYRUM_CHARM_LIST: >-
     https://raw.githubusercontent.com/canonical/hyrum/9a395210bc85122ca3d5b3577851498ee12cae4d/charm-list/charms.csv
 
@@ -133,9 +140,183 @@ jobs:
             ${{ runner.temp }}/logs/
           if-no-files-found: ignore
 
+  # Which charms changed between the two runs, as JSON, and as the --repo
+  # patterns that select them again. Runs hyrum on the two results files only.
+  changes:
+    name: Find the charms that changed
+    needs: check
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      changed: ${{ steps.find.outputs.changed }}
+      repos: ${{ steps.find.outputs.repos }}
+      charms: ${{ steps.find.outputs.charms }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: hyrum-*
+          path: hyrum
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          enable-cache: false
+
+      - name: Compare the two runs
+        id: find
+        run: |
+          set -euo pipefail
+          baseline=hyrum/hyrum-baseline/results/baseline.json
+          candidate=hyrum/hyrum-candidate/results/candidate.json
+          if [[ ! -f "$baseline" || ! -f "$candidate" ]]; then
+            echo "changed=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          uvx --from "$HYRUM" hyrum compare "$baseline" "$candidate" --format json > diff.json
+          # The charms whose result changed, by their path in the charms
+          # directory, such as canonical/http-proxy-operators/squid-forward-proxy-operator.
+          jq -r '.diff | (.new_failures + .new_unresolvable + .new_errors + .resolved)[]' \
+            diff.json | sort -u > changed.txt
+          echo "changed=$(wc -l < changed.txt)" >> "$GITHUB_OUTPUT"
+          # get-charms matches the repository's folder and check matches the
+          # charm's own folder, so each gets its own pattern. A pattern can
+          # select a charm that didn't change, if it shares a folder name with
+          # one that did, which costs a little time and nothing else.
+          pattern() { sed 's/[.^$*+?()[{|\\]/\\&/g' | sort -u | paste -sd '|' | sed 's/.*/^(&)$/'; }
+          echo "repos=$(cut -d/ -f2 changed.txt | pattern)" >> "$GITHUB_OUTPUT"
+          echo "charms=$(awk -F/ '{ print $NF }' changed.txt | pattern)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: ${{ steps.find.outputs.changed != '0' }}
+        with:
+          name: changes
+          path: diff.json
+
+  # Runs the charms that changed again, both sides on one runner, so that a
+  # charm that flips because of a flaky test, or because the two check jobs
+  # got different runners, is reported as not repeated rather than as a break
+  # or a fix. Like the check jobs, this runs third-party code, so it can read
+  # this repository and nothing else.
+  recheck:
+    name: Run the changed charms again
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.changed != '0' && needs.changes.outputs.changed != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Install the build packages the charms need
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yqq build-essential git libffi-dev libmariadb-dev \
+            libpq-dev pkg-config python3-dev
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          enable-cache: false
+
+      - name: Install hyrum, tox and poetry
+        run: |
+          uv tool install "$HYRUM"
+          uv tool install tox --with tox-uv
+          uv tool install poetry
+
+      - name: Clone the charms that changed
+        env:
+          REPOS: ${{ needs.changes.outputs.repos }}
+        run: |
+          set -euo pipefail
+          curl -fsSL "$HYRUM_CHARM_LIST" -o "$RUNNER_TEMP/charms.csv"
+          hyrum get-charms --source "$RUNNER_TEMP/charms.csv" --dest "$RUNNER_TEMP/charms" \
+            --repo "$REPOS" --quiet
+
+      - name: Run their unit tests with both versions of ops
+        env:
+          CHARMS: ${{ needs.changes.outputs.charms }}
+          BASELINE: ${{ inputs.baseline }}
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/logs"
+          for side in baseline candidate; do
+            if [[ $side == baseline ]]; then ref=$BASELINE; else ref=$CANDIDATE; fi
+            hyrum check unit \
+              --charms-dir "$RUNNER_TEMP/charms" \
+              --repo "$CHARMS" \
+              --patch "ops @ git+https://github.com/canonical/operator@$ref" \
+              --workers 4 \
+              --timeout 900 \
+              --save "$RUNNER_TEMP/results/$side.json" \
+              --log-dir "$RUNNER_TEMP/logs/$side" \
+              --no-fail
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: hyrum-recheck
+          path: |
+            ${{ runner.temp }}/results/
+            ${{ runner.temp }}/logs/
+          if-no-files-found: ignore
+
+  # Looks for pull requests in the repositories of the charms that got worse
+  # that mention canonical/operator, opened since the baseline was released: a
+  # fix someone has already proposed. It runs no charm code and no hyrum,
+  # only reads public pull requests. canonical/operator is named rather than
+  # taken from the run, like the ops the check jobs patch in, so that a run
+  # in a fork finds the same pull requests.
+  fixes:
+    name: Find pull requests that may fix them
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.changed != '0' && needs.changes.outputs.changed != '' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: changes
+
+      - name: Search the charms' repositories
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE: ${{ inputs.baseline }}
+          OPS_REPO: canonical/operator
+        run: |
+          set -uo pipefail
+          since=$(gh api "repos/$OPS_REPO/commits/$BASELINE" --jq '.commit.committer.date[:10]') \
+            || since=$(date -u -d '90 days ago' +%F)
+          echo '{}' > fixes.json
+          jq -r '.diff | (.new_failures + .new_unresolvable + .new_errors)[]' diff.json |
+            while read -r charm; do
+              repo=$(cut -d/ -f1-2 <<< "$charm")
+              # The examples in this repository would find every pull request here.
+              [[ $repo == "$OPS_REPO" ]] && continue
+              # Dependency bots link this repository in their release notes,
+              # so their pull requests are left out.
+              if ! found=$(gh search prs "$OPS_REPO" --repo "$repo" \
+                  --created ">=$since" --json url,state,author --limit 20 \
+                  --jq '[.[] | select(.author.type != "Bot") | {url, state}]'); then
+                echo "::warning::Couldn't search $repo for pull requests."
+                continue
+              fi
+              jq --arg charm "$charm" --argjson found "$found" \
+                'if $found == [] then . else .[$charm] = $found end' fixes.json > next.json
+              mv next.json fixes.json
+              # Search allows 30 requests a minute.
+              sleep 2
+            done
+          cat fixes.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: fixes
+          path: fixes.json
+
   compare:
     name: Compare and report
-    needs: check
+    needs: [check, changes, recheck, fixes]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # hyrum and its dependencies run here, so this job has no token
@@ -144,7 +325,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          pattern: hyrum-*
+          pattern: '{hyrum-*,fixes}'
           path: hyrum
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
@@ -160,30 +341,19 @@ jobs:
           set -uo pipefail
           baseline=hyrum/hyrum-baseline/results/baseline.json
           candidate=hyrum/hyrum-candidate/results/candidate.json
+          extra=()
+          if [[ -f hyrum/hyrum-recheck/results/baseline.json && -f hyrum/hyrum-recheck/results/candidate.json ]]; then
+            extra+=(--recheck hyrum/hyrum-recheck/results/baseline.json hyrum/hyrum-recheck/results/candidate.json)
+          fi
+          if [[ -f hyrum/fixes/fixes.json ]]; then
+            extra+=(--fixes hyrum/fixes/fixes.json)
+          fi
           {
-            echo "## Hyrum: charm unit tests with ops \`$CANDIDATE\` compared with \`$BASELINE\`"
-            echo
             if [[ -f "$baseline" && -f "$candidate" ]] \
-                && uvx --from "$HYRUM" hyrum compare "$baseline" "$candidate" --format markdown > raw.md; then
-              # Most of hyrum's table is charms that fail the same way with
-              # both, which say nothing about this release. Show the rows
-              # that changed, and fold the rest away. Its heading is replaced
-              # by the one above.
-              awk '
-                /^# / { next }
-                /^\| Charm \|/ { header = $0; getline; header = header "\n" $0; next }
-                /\| same \|$/ { same = same $0 "\n"; next }
-                /^\| / { if (header) { print header; header = "" } print; next }
-                { print }
-                END {
-                  if (same) {
-                    print "\n<details><summary>Charms that fail the same way with both</summary>\n"
-                    print "| Charm | Baseline | Current |\n| --- | --- | --- |"
-                    printf "%s", same
-                    print "\n</details>"
-                  }
-                }
-              ' raw.md
+                && uvx --from "$HYRUM" hyrum compare "$baseline" "$candidate" --format markdown \
+                  --title "Hyrum: charm unit tests with ops \`$CANDIDATE\` compared with \`$BASELINE\`" \
+                  "${extra[@]}"; then
+              :
             elif [[ -f "$baseline" && -f "$candidate" ]]; then
               echo "_hyrum compare failed: see [the run]($RUN_URL)._"
             else
@@ -198,13 +368,14 @@ jobs:
           sed -i -E 's/(^|[^[:alnum:]_])@([[:alnum:]])/\1@\xE2\x80\x8B\2/g' comparison.md
           cat comparison.md >> "$GITHUB_STEP_SUMMARY"
           # A comment can be at most 65,536 characters. A release that breaks
-          # most charms gives a table longer than that, so then the comment
-          # keeps what comes before the table (the pass rates and the lists of
-          # charms that changed) and points at the run for the rest.
+          # most charms gives tables longer than that, so then the comment
+          # keeps what comes before the folded-away charms, and points at the
+          # run for the rest.
           if (( $(wc -c < comparison.md) > 60000 )); then
             {
-              awk '/^\| Charm \|/ || /^<details>/ { exit } { print }' comparison.md
-              echo "_The table is too long for a comment: see [the run's summary]($RUN_URL)._"
+              awk '/^<details>/ { exit } { print }' comparison.md | head -c 58000
+              echo
+              echo "_The rest is too long for a comment: see [the run's summary]($RUN_URL)._"
             } > comment.md
           else
             cp comparison.md comment.md

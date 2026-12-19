@@ -386,3 +386,6 @@ Args:
     use_juju_for_storage: whether to use controller-side storage.
         The default is to use local storage.
 """
+
+# This is a trial of the charm tests workflow, which has to fail for every charm.
+raise RuntimeError('deliberately broken ops')

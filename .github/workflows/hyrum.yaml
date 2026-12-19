@@ -62,6 +62,11 @@ env:
   HYRUM: hyrum @ git+https://github.com/tonyandrewmeyer/hyrum@bdb17c23d8f6e3a0f6f5ee159396780f607b9b11
   HYRUM_CHARM_LIST: >-
     https://raw.githubusercontent.com/canonical/hyrum/9a395210bc85122ca3d5b3577851498ee12cae4d/charm-list/charms.csv
+  # The charms' tests run in parallel and share uv's one checkout of ops. uv
+  # gives up after waiting five minutes for it by default, which failed a few
+  # charms in each trial run. This has to be less than hyrum's --lock-timeout
+  # and --timeout, which stop uv however long it is prepared to wait.
+  UV_LOCK_TIMEOUT: 600
 
 jobs:
   check:
@@ -134,6 +139,7 @@ jobs:
             --patch "ops @ git+https://github.com/canonical/operator@$REF" \
             --workers 4 \
             --timeout 900 \
+            --lock-timeout 900 \
             --save "$RUNNER_TEMP/results/$SIDE.json" \
             --log-dir "$RUNNER_TEMP/logs" \
             --no-fail
@@ -259,6 +265,7 @@ jobs:
               --patch "ops @ git+https://github.com/canonical/operator@$ref" \
               --workers 4 \
               --timeout 900 \
+              --lock-timeout 900 \
               --save "$RUNNER_TEMP/results/$side.json" \
               --log-dir "$RUNNER_TEMP/logs/$side" \
               --no-fail

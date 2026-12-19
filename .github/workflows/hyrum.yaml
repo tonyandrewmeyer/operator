@@ -99,6 +99,12 @@ jobs:
 
       - name: Install hyrum, tox and poetry
         run: |
+          # uv prefers the Pythons it has downloaded to the system's. A charm that
+          # needs a newer one would otherwise change which Python `uv run` uses for
+          # every charm after it. tox doesn't pass on uv's environment variables,
+          # so this is in a file.
+          mkdir -p ~/.config/uv
+          echo 'python-preference = "system"' > ~/.config/uv/uv.toml
           uv tool install "$HYRUM"
           # Many charms set a tox-uv runner in tox.ini without listing tox-uv
           # in `requires`. Without the plugin, tox exits as if the environment
@@ -221,6 +227,9 @@ jobs:
 
       - name: Install hyrum, tox and poetry
         run: |
+          # See the check job for why.
+          mkdir -p ~/.config/uv
+          echo 'python-preference = "system"' > ~/.config/uv/uv.toml
           uv tool install "$HYRUM"
           uv tool install tox --with tox-uv
           uv tool install poetry

@@ -856,10 +856,10 @@ xdist = [
 
 [package.metadata]
 requires-dist = [
-    { name = "opentelemetry-api", specifier = "~=1.0" },
+    { name = "opentelemetry-api", specifier = "~=1.16" },
     { name = "ops-scenario", marker = "extra == 'testing'", editable = "testing" },
     { name = "ops-tracing", marker = "extra == 'tracing'", editable = "tracing" },
-    { name = "pyyaml", specifier = "==6.*" },
+    { name = "pyyaml", specifier = "==6.*,>=6.0.1" },
     { name = "websocket-client", specifier = "==1.*" },
 ]
 provides-extras = ["harness", "testing", "tracing"]
@@ -952,10 +952,10 @@ unit = [
 
 [package.metadata]
 requires-dist = [
-    { name = "opentelemetry-api", specifier = "~=1.0" },
+    { name = "opentelemetry-api", specifier = "~=1.30" },
     { name = "opentelemetry-sdk", specifier = "~=1.30" },
     { name = "ops", editable = "." },
-    { name = "pydantic" },
+    { name = "pydantic", specifier = ">=2.12" },
 ]
 
 [package.metadata.requires-dev]

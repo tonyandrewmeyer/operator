@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import json
 from typing import Any
 
@@ -22,6 +23,17 @@ from opentelemetry.sdk.trace import SpanLimits, TracerProvider
 from opentelemetry.trace import SpanKind
 
 from ops_tracing._otlp_json import encode_spans
+
+_OTEL_API_VERSION = tuple(
+    int(part) for part in importlib.metadata.version('opentelemetry-api').split('.')[:2]
+)
+
+# Before 1.45, opentelemetry-api turns bytes attributes into strings and drops
+# mapping and mixed-type sequence attributes before the encoder sees them.
+requires_otel_1_45 = pytest.mark.skipif(
+    _OTEL_API_VERSION < (1, 45),
+    reason='opentelemetry-api < 1.45 cleans bytes, mapping and mixed attributes first',
+)
 
 
 # The OTLP span kind values, from opentelemetry/proto/trace/v1/trace.proto.
@@ -54,12 +66,14 @@ def _encode_span(attributes: dict[str, Any], limits: SpanLimits | None = None) -
     return payload['resourceSpans'][0]['scopeSpans'][0]['spans'][0]
 
 
+@requires_otel_1_45
 def test_bytes_attribute_is_base64():
     encoded_span = _encode_span({'b': b'hi'})
 
     assert encoded_span['attributes'] == [{'key': 'b', 'value': {'bytesValue': 'aGk='}}]
 
 
+@requires_otel_1_45
 def test_mapping_attribute_is_key_value_list():
     encoded_span = _encode_span({'m': {'x': 1, 'y': 'z'}})
 
@@ -97,6 +111,7 @@ def test_event_dropped_attributes_count_includes_sdk_limits():
     assert encoded_event['droppedAttributesCount'] == 2
 
 
+@requires_otel_1_45
 def test_dropped_attributes_count_includes_unencodable_values():
     encoded_span = _encode_span({'a': 1, 'mixed': [1, 'x']})
 

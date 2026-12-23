@@ -17,10 +17,10 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
 ]
 dependencies = [
-    "PyYAML==6.*",
+    "PyYAML>=6.0.1,==6.*",
     "websocket-client==1.*",
     # Wide version range to preempt conflicts when charms pin a version.
-    "opentelemetry-api~=1.0",
+    "opentelemetry-api~=1.16",
 ]
 dynamic = ["version"]
 

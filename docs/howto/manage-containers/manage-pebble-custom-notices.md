@@ -53,6 +53,8 @@ A charm can also query for notices using the following two `Container` methods:
 
 ## Write unit tests
 
+See first: {ref}`write-unit-tests-for-a-charm`
+
 To test charms that use Pebble Notices, use the [`pebble_custom_notice`](ops.testing.CharmEvents.pebble_custom_notice) method to simulate recording a notice with the given details. For example, to simulate the "backup-done" notice handled above, as well as two other notices in the queue, the
 charm tests could do the following:
 
@@ -80,7 +82,9 @@ def test_backup_done(upload_fileobj, tmp_path):
         'db',
         can_connect=True,
         mounts={
-            'backup': testing.Mount(location='/tmp/mydb.sql', source=backup_file)
+            'backup': testing.Mount(
+                location='/tmp/mydb.sql', source=backup_file
+            )
         },
         notices=[
             testing.Notice(key='example.com/a', occurrences=10),
@@ -98,6 +102,7 @@ def test_backup_done(upload_fileobj, tmp_path):
     # Assert:
     upload_fileobj.assert_called_once()
     upload_f, upload_key = upload_fileobj.call_args.args
-    assert upload_f.read() == b'BACKUP'
+    with upload_f:
+        assert upload_f.read() == b'BACKUP'
     assert upload_key == 'db-backup.sql'
 ```

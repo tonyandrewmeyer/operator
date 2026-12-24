@@ -124,7 +124,9 @@ class MyDatabaseCharm(ops.CharmBase):
             'password': 'admin',
         }
         secret = self.app.add_secret(
-            content, label='secret-for-webserver-app', rotate=ops.SecretRotate.DAILY
+            content,
+            label='secret-for-webserver-app',
+            rotate=ops.SecretRotate.DAILY,
         )
 
     def _on_secret_rotate(self, event: ops.SecretRotateEvent):
@@ -155,7 +157,8 @@ class MyDatabaseCharm(ops.CharmBase):
         )  # this can also be an absolute datetime
 
     def _on_secret_expired(self, event: ops.SecretExpiredEvent):
-        # this will be called only once, 42 days after the relation-joined event.
+        # this will be called 42 days after the relation-joined event, and will
+        # keep being called until the expired revision is removed.
         if event.secret.label == 'secret-for-webserver-app':
             self._rotate_webserver_secret(event.secret)
 ```

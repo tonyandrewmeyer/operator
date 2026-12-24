@@ -114,7 +114,7 @@ Start service "myapp"
 2026-05-22T02:09:01Z ERROR service start attempt: exited quickly with code 1, will restart
 ```
 
-Instead of `pebble tasks <change-id>`, use `pebble tasks --last=start` to jump straight to the most recent service start attempt.
+Instead of `pebble tasks <change-id>`, use `pebble tasks --last=replan` to jump straight to the most recent `replan` from your charm. If your charm starts services with [`Container.start()`](ops.Container.start) instead, use `--last=start`.
 
 The captured "Most recent service output" is the workload's own stdout/stderr, so a stack trace, a missing-config error, or a permission error shows up right here.
 

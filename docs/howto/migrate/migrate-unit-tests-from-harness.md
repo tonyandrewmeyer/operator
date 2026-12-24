@@ -13,6 +13,8 @@ Each state-transition test is an isolated test of a particular event handler. Th
 
 In contrast, Harness tests typically build up a state event-by-event, using the same instantiation of the charm class for each event. This introduces a danger of the charm getting into an unrealistic state.
 
+State-transition tests need the `testing` extra of Ops, which Harness tests don't. Before you start, change `ops` to `ops[testing]` in your unit test dependencies. For more information, see [](#write-unit-tests-for-a-charm).
+
 To help focus on the differences between the two approaches, we don't use fixtures in this guide.
 
 (harness-migration-action)=

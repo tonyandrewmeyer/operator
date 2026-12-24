@@ -183,7 +183,7 @@ sudo snap install jhack
 sudo snap connect jhack:dot-local-share-juju snapd
 ```
 
-Some jhack commands, such as `jhack fire`, `jhack sync`, and `jhack script`, can change your model. jhack asks you to confirm before it runs them. To skip the prompt in a development environment, add `--devmode` to the command or set `JHACK_PROFILE=devmode`.
+Some jhack commands, such as `jhack fire`, `jhack sync`, and `jhack script`, can change your model. jhack asks you to confirm before it runs them. To skip the prompt in a development environment, set the `JHACK_PROFILE=devmode` environment variable.
 
 ### Monitor events with `jhack tail`
 
@@ -314,11 +314,12 @@ import os
 
 if os.getenv('JUJU_DEBUG_AT'):
     import debugpy
+
     debugpy.listen(('0.0.0.0', 5678))
     debugpy.wait_for_client()
 ```
 
-Repack and deploy the charm with `charmcraft pack`.
+Repack the charm with `charmcraft pack`, then deploy it. If the charm is already deployed, use `juju refresh` with the `--path` option.
 
 ### Configure VS Code
 
@@ -351,7 +352,8 @@ Add the following launch configuration to `.vscode/launch.json` in your charm pr
 Find the unit IP with:
 
 ```shell
-juju show-unit myapp/0 | yq '.*.address'
+juju show-unit myapp/0 | yq '.*.address'         # Kubernetes charm
+juju show-unit myapp/0 | yq '.*.public-address'  # machine charm
 ```
 
 ### Start a debug session
@@ -367,7 +369,7 @@ If your Juju model is inside a Multipass VM (a common setup for local charm deve
 ```shell
 # 1. Get the unit IP from inside the VM:
 UNIT_IP=$(multipass exec <vm-name> -- juju show-unit myapp/0 --format json \
-  | jq -r '.["myapp/0"]["public-address"]')
+  | jq -r '.["myapp/0"] | .["public-address"] // .address')
 
 # 2. Get the VM's IP:
 VM_IP=$(multipass info <vm-name> --format json | jq -r '.info["<vm-name>"].ipv4[0]')

@@ -123,6 +123,8 @@ def _on_snapshot_action(self, event: ops.ActionEvent):
     event.set_results({'snapshot-size': str(size)})
 ```
 
+In this example, `do_snapshot` is a method that you write to take the snapshot and return its size.
+
 See more:
 
 - [](ops.ActionEvent.load_params)

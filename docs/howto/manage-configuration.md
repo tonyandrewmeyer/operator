@@ -78,6 +78,8 @@ Then, in the body of the charm definition, define the event handler.
 
 ```python
 def _on_config_changed(self, event: ops.ConfigChangedEvent):
+    # The config is valid, so clear any blocked status from an earlier event.
+    self.unit.status = ops.ActiveStatus()
     name = self.typed_config.name
     existing_name = self.get_wiki_name()
     if name == existing_name:

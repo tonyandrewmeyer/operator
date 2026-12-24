@@ -75,7 +75,8 @@ def test_open_ports(juju: jubilant.Juju):
 
     Assert blocked status in case of port 22 and active status for others.
     """
-    # Get the public address of the app:
+    # Get the public address of the unit. In a Kubernetes model, units don't have
+    # a public address, so use `address` instead of `public_address`.
     address = juju.status().apps['your-app'].units['your-app/0'].public_address
     # Validate that initial port is opened:
     assert is_port_open(address, 8000)

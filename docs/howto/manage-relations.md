@@ -95,7 +95,8 @@ framework.observe(self.on.db_relation_created, self._on_db_relation_created)
 ```
 
 In `src/charm.py`, create a class that defines the schema for the relation data.
-For example:
+The following example uses [Pydantic](https://docs.pydantic.dev). Add `pydantic`
+to your charm's dependencies. For example, run `uv add pydantic`.
 
 ```python
 class DatabaseProviderAppData(pydantic.BaseModel):
@@ -217,7 +218,7 @@ The charm can inspect the contents of the remote unit databags:
 ```python
 def _on_database_relation_changed(self, event: ops.RelationChangedEvent):
     remote_units_databags = {
-        event.relation.data[unit]
+        unit: event.relation.data[unit]
         for unit in event.relation.units
         if unit.app is not self.app
     }
@@ -228,7 +229,7 @@ Or the peer unit databags:
 ```python
 def _on_database_relation_changed(self, event: ops.RelationChangedEvent):
     peer_units_databags = {
-        event.relation.data[unit]
+        unit: event.relation.data[unit]
         for unit in event.relation.units
         if unit.app is self.app
     }
@@ -315,10 +316,7 @@ state_in = testing.State(relations={relation})
 state_out = ctx.run(
     ctx.on.relation_joined(relation, remote_unit=1), state=state_in
 )
-assert (
-    'smtp_credentials'
-    in state_out.get_relation(relation.id).local_unit_data
-)
+assert 'smtp_credentials' in state_out.get_relation(relation.id).local_unit_data
 ```
 
 See more: [](ops.testing.RelationBase)

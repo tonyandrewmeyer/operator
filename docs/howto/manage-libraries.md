@@ -39,7 +39,8 @@ def test_ready_event():
     state_in = testing.State(secrets={secret})
 
     state_out = ctx.run(
-        ctx.on.custom(DatabaseRequirer.on.ready, credential_secret=secret), state_in
+        ctx.on.custom(DatabaseRequirer.on.ready, credential_secret=secret),
+        state_in,
     )
 
     assert ...
@@ -280,7 +281,8 @@ application_data:
 
 Use this to create Python classes that model the databags. In many cases, there
 will already be appropriate classes in the interface documentation. Continuing
-with the `tracing` example:
+with the `tracing` example, which uses [Pydantic](https://docs.pydantic.dev), so
+add `pydantic` to your charm's dependencies:
 
 ```python
 class TransportProtocolType(enum.Enum):
@@ -340,7 +342,7 @@ The Ops [](ops.Relation.load) and [](ops.Relation.save) methods serialise and de
 of each field, and default to using JSON, so you do not need to wrap fields in `pydantic.Json`.
 ```
 
-In your `src/charm.py` file, use the class you created to load and save data from the
+In your library file, use the class you created to load and save data from the
 relation:
 
 ```python

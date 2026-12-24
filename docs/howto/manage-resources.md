@@ -39,7 +39,7 @@ def _on_config_changed(self, event):
     except ops.ModelError as e:
         self.unit.status = ops.BlockedStatus(
             "Something went wrong when claiming resource 'my-resource'; "
-            "run `juju debug-log` for more info"
+            'run `juju debug-log` for more info'
         )
         # might actually be worth it to just reraise this exception and let the charm error out;
         # depends on whether we can recover from this.
@@ -58,7 +58,7 @@ def _on_config_changed(self, event):
     # do something
 ```
 
-The [`fetch()`](ops.Resources.fetch) method will raise a [`NameError`](https://docs.python.org/3/library/exceptions.html#NameError) if the resource does not exist, and returns a Python [`Path`](https://docs.python.org/3/library/pathlib.html#pathlib.Path) object to the resource if it does.
+The [`fetch()`](ops.Resources.fetch) method will raise a [`NameError`](https://docs.python.org/3/library/exceptions.html#NameError) if the resource isn't declared in `charmcraft.yaml`, or a [`ModelError`](ops.ModelError) if Juju can't fetch the resource. Otherwise, it returns a Python [`Path`](https://docs.python.org/3/library/pathlib.html#pathlib.Path) object to the resource.
 
 Note: During development, it may be useful to specify the resource at deploy time to facilitate faster testing without the need to publish a new charm/resource in between minor fixes. In the below snippet, we create a simple file with some text content, and pass it to the Juju controller to use in place of any published `my-resource` resource:
 
@@ -108,4 +108,4 @@ See also: [](jubilant.Juju.deploy)
 
 Examples: [`valkey-operator`](https://github.com/canonical/valkey-operator/blob/9/edge/tests/integration/test_charm.py), [`kafka-k8s-operator`](https://github.com/canonical/kafka-k8s-operator/blob/main/tests/integration/test_balancer.py)
 
-We recommend including the `charm` fixture (even though it's not used) so that the test fails immediately if a `.charm` file isn't available.
+We recommend including the `charm` fixture so that the test fails immediately if a `.charm` file isn't available.

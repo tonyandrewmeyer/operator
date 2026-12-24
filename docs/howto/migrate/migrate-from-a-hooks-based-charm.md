@@ -167,17 +167,18 @@ class Microsample(ops.CharmBase):
         # etc ...
 ```
 Let's begin with `install`.
-The `/hooks/install` script installs the `microsample` snap. In Python, we'll also check whether the snap is already installed, and only install it if it isn't. We need to still reach out to a shell to grab the `snap` package info and install the package, but we can have the logic and the status management in Python, which is nice. We use `subprocessing.check_call` to reach out to the OS. And yes, there is a better way to do this, we'll get to that later.
+The `/hooks/install` script installs the `microsample` snap. In Python, we'll also check whether the snap is already installed, and only install it if it isn't. We need to still reach out to a shell to grab the `snap` package info and install the package, but we can have the logic and the status management in Python, which is nice. We use `subprocess.check_call` to reach out to the OS. And yes, there is a better way to do this, we'll get to that later.
 
 ```python
 def _on_install(self, _event):
     snapinfo_cmd = Popen(
         'snap info microsample'.split(' '), stdout=subprocess.PIPE
     )
-    output = check_output(
-        "grep -c 'installed'".split(' '), stdin=snapinfo_cmd.stdout
+    # The output of `snap info` only has an `installed:` line if the snap is installed.
+    grep_cmd = subprocess.run(
+        'grep -q ^installed:'.split(' '), stdin=snapinfo_cmd.stdout
     )
-    is_microsample_installed = bool(output.decode('ascii').strip())
+    is_microsample_installed = grep_cmd.returncode == 0
 
     if not is_microsample_installed:
         self.unit.status = ops.MaintenanceStatus('installing microsample')

@@ -113,7 +113,7 @@ commands =
 (a_juju_model_fixture)=
 ### The `juju` and `juju_factory` fixtures
 
-The `pytest-jubilant` plugin provides a module-scoped `juju` fixture that creates a temporary model, destroys it after the tests, and dumps debug logs on failure. It also provides CLI options such as `--no-juju-teardown` (to keep models) and `--juju-model` (to set a custom model name prefix).
+The `pytest-jubilant` plugin provides a module-scoped `juju` fixture that creates a temporary model and destroys it after the tests. It also provides CLI options such as `--no-juju-teardown` (to keep models), `--juju-model` (to set a custom model name prefix), and `--juju-dump-logs` (to save debug logs).
 
 `pytest-jubilant` expects that a Juju controller has already been set up, either using {external+concierge:doc}`Concierge <index>` or a manual approach. The plugin automatically creates a temporary model per test module and tears it down afterward.
 
@@ -138,7 +138,7 @@ A few things to note about the fixture:
 
 * To keep models around after running the tests (matching pytest-operator's `--keep-models`), pass `--no-juju-teardown`.
 * To match python-libjuju's 10-minute `wait_for_idle` timeout, set `juju.wait_timeout = 10 * 60` in a wrapper fixture or at the start of your test.
-* If any of the tests fail, the plugin automatically dumps the last 1000 lines of `juju debug-log` output.
+* To save the full `juju debug-log` output for each model before it's destroyed, pass `--juju-dump-logs`. The plugin doesn't save or print these logs by default, even if a test fails.
 * It is module-scoped, like pytest-operator's `ops_test` fixture. This means that a new model is created for every `test_*.py` file, but not for every test.
 
 If your `test_*.py` module needs multiple Juju models (previously managed with `ops_test.track_model`), use the `juju_factory` fixture. This fixture lets you add additional models with their own unique suffixes -- no suffix is equivalent to the `juju` fixture.
@@ -162,7 +162,7 @@ def test_cross_model(juju: jubilant.Juju, other_model: jubilant.Juju): ...
 
 A lot of the time, you won't want to deploy your application in each test. In this case, you should test deployment in the first tests in a module, and assume deployment was successful in subsequent tests.
 
-It's a good idea to mark your deploy tests with `juju_setup`. If you use `--no-juju-teardown` to keep your models up and the applications deployed, then subsequent test runs can skip your `juju_setup` tests using `--no-juju-setup`. This corresponds to `pytest-operator`'s `skip_if_deployed` functionality.
+It's a good idea to mark your deploy tests with `juju_setup`. If you use `--no-juju-teardown` to keep your models up and the applications deployed, then subsequent test runs can skip your `juju_setup` tests using `--no-juju-setup` with `--juju-model`. Set `--juju-model` to the model name prefix from the first run. This corresponds to `pytest-operator`'s `skip_if_deployed` functionality.
 
 ```python
 # tests/integration/test_actions.py

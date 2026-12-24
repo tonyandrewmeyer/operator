@@ -27,7 +27,7 @@ The preferred way to run workloads on Kubernetes with charms is to start your wo
 
 ```{note}
 
-By default, you'll find the Pebble socket at `/var/lib/pebble/default/pebble.sock` in the workload container, and `/charm/<container>/pebble.sock` in the charm container.
+By default, you'll find the Pebble socket at `/charm/container/pebble.socket` in the workload container, and `/charm/containers/<container>/pebble.socket` in the charm container.
 ```
 
 Most Kubernetes charms will need to define a `containers` map in their `charmcraft.yaml` in order to start a workload with a known OCI image:
@@ -154,6 +154,8 @@ A common method for configuring container workloads is by manipulating environme
 ```python
 # ...
 import ops
+
+
 # ...
 def _on_config_changed(self, event: ops.ConfigChangedEvent) -> None:
     """Handle the config changed event."""
@@ -162,30 +164,32 @@ def _on_config_changed(self, event: ops.ConfigChangedEvent) -> None:
 
     # Create a new config layer - specify 'override: merge' in
     # the 'pause' service definition to overlay with existing layer
-    layer = ops.pebble.Layer(
-        {
-            "services": {
-                "pause": {
-                    "override": "merge",
-                    "environment": {
-                        "TIMEOUT": self.config["timeout"],
-                    },
-                }
-            },
-        }
-    )
+    layer = ops.pebble.Layer({
+        'services': {
+            'pause': {
+                'override': 'merge',
+                'environment': {
+                    'TIMEOUT': self.config['timeout'],
+                },
+            }
+        },
+    })
 
     try:
         # Add the layer to Pebble
         container.add_layer(self.name, layer, combine=True)
-        logging.debug("Added config layer to Pebble plan")
+        logging.debug('Added config layer to Pebble plan')
 
         # Tell Pebble to update the plan, which will restart any services if needed.
         container.replan()
-        logging.info("Updated pause service")
+        logging.info('Updated pause service')
         # All is well, set an ActiveStatus
         self.unit.status = ops.ActiveStatus()
-    except (ops.pebble.PathError, ops.pebble.ProtocolError, ops.pebble.ConnectionError):
+    except (
+        ops.pebble.PathError,
+        ops.pebble.ProtocolError,
+        ops.pebble.ConnectionError,
+    ):
         # handle errors (for example: the container might not be ready yet)
         ...
 ```
@@ -305,7 +309,11 @@ class MyCharm(ops.CharmBase):
             container.stop('mysql')
             do_mysql_backup()
             container.start('mysql')
-        except (ops.pebble.ProtocolError, ops.pebble.PathError, ops.pebble.ConnectionError):
+        except (
+            ops.pebble.ProtocolError,
+            ops.pebble.PathError,
+            ops.pebble.ConnectionError,
+        ):
             # handle Pebble errors
             ...
 ```
@@ -570,6 +578,8 @@ ops.pebble.ExecError: non-zero exit code 143 executing 'sleep'
 
 ### Test command execution
 
+See first: {ref}`write-unit-tests-for-a-charm`
+
 Specify, for each possible command the charm might run on the container, what the result of that
 would be: its return code, what will be written to `stdout`/`stderr`.
 
@@ -631,6 +641,8 @@ If none of these are found an `ExecError` will be raised.
 
 ## Write unit tests
 
+See first: {ref}`write-unit-tests-for-a-charm`
+
 When testing a Kubernetes charm, you can mock container interactions. By default, a `State` has no
 containers, so if the charm were to execute `self.unit.containers`, it would get back an empty dict.
 
@@ -656,7 +668,9 @@ assert that the charm adds an additional layer.
 def test_add_layer():
     ctx = testing.Context(MyCharm)
     layer = testing.layer_from_rockcraft('../rock/rockcraft.yaml')
-    container_in = testing.Container('workload', can_connect=True, layers={'rock': layer})
+    container_in = testing.Container(
+        'workload', can_connect=True, layers={'rock': layer}
+    )
     state_in = testing.State(containers={container_in})
     state_out = ctx.run(ctx.on.pebble_ready(container_in), state_in)
     container_out = state_out.get_container(container_in.name)

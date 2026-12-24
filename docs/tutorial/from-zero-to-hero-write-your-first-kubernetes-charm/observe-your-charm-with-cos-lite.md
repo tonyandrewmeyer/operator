@@ -517,6 +517,8 @@ tox -e integration
 
 The tests take 10-15 minutes to run, depending on your computer and network.
 
+If the tests fail with a timeout error, set a longer timeout for the `wait` calls in `test_database_integration`, `test_deploy_cos`, and `test_integrate_loki`. For example, `timeout=20 * 60`. Then run `tox -e integration` again.
+
 ## Review the final code
 
 For the full code, see [our example charm for this chapter](https://github.com/canonical/operator/tree/main/examples/k8s-5-observe).

@@ -70,7 +70,8 @@ from ops import testing
 def test_workload_version_is_set():
     ctx = testing.Context(MyCharm)
     # Suppose that the charm gets the workload version by running the command
-    # `/bin/server --version` in the container. Firstly, we mock that out:
+    # `/bin/server --version` in the container, and strips the trailing newline
+    # from the output. Firstly, we mock that out:
     container = testing.Container(
         'webserver',
         execs={testing.Exec(['/bin/server', '--version'], stdout='1.2\n')},
@@ -84,23 +85,14 @@ def test_workload_version_is_set():
 See first: {ref}`write-integration-tests-for-a-charm`
 
 To verify that setting the workload version works correctly in an integration test, get the status
-of the model, and check the `workload_version` attribute of the unit. In your
-`tests/integration/test_charm.py` file, replace the `test_deploy` test
-that `charmcraft init` provides, and add a new test that verifies the workload
-version is set. For example:
+of the model, and check the `version` attribute of the application. The
+`tests/integration/test_charm.py` file that `charmcraft init` provides has a
+`test_workload_version_is_set` test, but the test is skipped. Remove the
+`@pytest.mark.skip` line to enable the test. If your charm doesn't have this
+test, add it after the test that deploys your charm. For example:
 
 ```python
-import pathlib
-
 import jubilant
-import pytest
-
-
-@pytest.mark.juju_setup
-def test_deploy(charm: pathlib.Path, juju: jubilant.Juju):
-    """Deploy the charm under test."""
-    juju.deploy(charm)
-    juju.wait(jubilant.all_active)
 
 
 def test_workload_version_is_set(juju: jubilant.Juju):
@@ -109,7 +101,7 @@ def test_workload_version_is_set(juju: jubilant.Juju):
     # We'll need to update this version every time we upgrade to a new workload
     # version. If the workload has an API or some other way of getting the
     # version, the test should get it from there and use that to compare to the
-    # unit setting.
+    # application's version.
     assert version == '3.14'
 ```
 

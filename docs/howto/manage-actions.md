@@ -48,9 +48,18 @@ You should **always** include the `additionalProperties` field, which controls w
 In the `src/charm.py` file of the charm, add a class that mirrors the
 configuration from `charmcraft.yaml`. This lets your static type checker and
 IDE know what Python type the parameters should be, and provides a place to do
-additional validation. Using the example from above:
+additional validation.
+
+The following example uses [Pydantic](https://docs.pydantic.dev) to validate the
+parameters. Add `pydantic` to your charm's dependencies. For example, run
+`uv add pydantic`.
 
 ```python
+import enum
+
+import pydantic
+
+
 class CompressionKind(enum.Enum):
     GZIP = 'gzip'
     BZIP = 'bzip2'
@@ -58,7 +67,7 @@ class CompressionKind(enum.Enum):
 
 
 class Compression(pydantic.BaseModel):
-    kind: CompressionKind = pydantic.Field(CompressionKind.BZIP)
+    kind: CompressionKind = pydantic.Field(CompressionKind.GZIP)
 
     quality: int = pydantic.Field(
         5, description='Compression quality.', ge=0, le=9
@@ -152,7 +161,7 @@ def _on_snapshot_action(self, event: ops.ActionEvent):
     temp_filename = f'backup-{event.id}.tar.gz'
     logger.info(
         'Using %s as the temporary backup filename in task %s',
-        filename,
+        temp_filename,
         event.id,
     )
     self.create_backup(temp_filename)
@@ -197,7 +206,7 @@ def test_backup_action_failed():
     ctx = testing.Context(MyCharm)
 
     with pytest.raises(testing.ActionFailed) as exc_info:
-        ctx.run(ctx.on.action('do-backup'), State())
+        ctx.run(ctx.on.action('do-backup'), testing.State())
     assert exc_info.value.message == "sorry, couldn't do the backup"
     # The state is also available if that's required:
     assert exc_info.value.state.get_container(...)
@@ -228,7 +237,7 @@ def test_snapshot_action(charm: pathlib.Path, juju: jubilant.Juju):
     task = juju.run(
         'your-app/0', 'snapshot', {'filename': 'db-snapshot.tar.gz'}
     )
-    assert action.results['snapshot-size'].isdigit()
+    assert task.results['snapshot-size'].isdigit()
 ```
 
 See also: [](jubilant.Juju.run)

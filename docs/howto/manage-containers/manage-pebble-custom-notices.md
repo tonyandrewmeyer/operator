@@ -57,11 +57,15 @@ To test charms that use Pebble Notices, use the [`pebble_custom_notice`](ops.tes
 charm tests could do the following:
 
 ```python
+from unittest import mock
+
 from ops import testing
 
+from charm import PostgresCharm
 
-@patch('charm.s3_bucket.upload_fileobj')
-def test_backup_done(upload_fileobj):
+
+@mock.patch('charm.s3_bucket.upload_fileobj')
+def test_backup_done(upload_fileobj, tmp_path):
     # Arrange:
     ctx = testing.Context(PostgresCharm)
 
@@ -69,18 +73,21 @@ def test_backup_done(upload_fileobj):
         'canonical.com/postgresql/backup-done',
         last_data={'path': '/tmp/mydb.sql'},
     )
+    # Mount a local file in the workload container so that the charm can pull it.
+    backup_file = tmp_path / 'mydb.sql'
+    backup_file.write_text('BACKUP')
     container = testing.Container(
         'db',
         can_connect=True,
+        mounts={
+            'backup': testing.Mount(location='/tmp/mydb.sql', source=backup_file)
+        },
         notices=[
             testing.Notice(key='example.com/a', occurrences=10),
             testing.Notice(key='example.com/b'),
             notice,
         ],
     )
-    root = container.get_filesystem()
-    (root / 'tmp').mkdir()
-    (root / 'tmp' / 'mydb.sql').write_text('BACKUP')
     state_in = testing.State(containers={container})
 
     # Act:
@@ -91,6 +98,6 @@ def test_backup_done(upload_fileobj):
     # Assert:
     upload_fileobj.assert_called_once()
     upload_f, upload_key = upload_fileobj.call_args.args
-    self.assertEqual(upload_f.read(), b'BACKUP')
-    self.assertEqual(upload_key, 'db-backup.sql')
+    assert upload_f.read() == b'BACKUP'
+    assert upload_key == 'db-backup.sql'
 ```

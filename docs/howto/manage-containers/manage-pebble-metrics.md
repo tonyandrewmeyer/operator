@@ -89,7 +89,7 @@ class MyCharm(ops.CharmBase):
     ...
 ```
 
-The password of the Pebble identity is stored as a hash, which we generate using [`sha512_crypt.hash()`](https://passlib.readthedocs.io/en/stable/lib/passlib.hash.sha512_crypt.html) from [`passlib.hash`](https://passlib.readthedocs.io/en/stable/lib/passlib.hash.html).
+The password of the Pebble identity is stored as a hash, which we generate using [`sha512_crypt.hash()`](https://passlib.readthedocs.io/en/stable/lib/passlib.hash.sha512_crypt.html) from [`passlib.hash`](https://passlib.readthedocs.io/en/stable/lib/passlib.hash.html). Add `passlib` to your charm's dependencies. For example, run `uv add passlib`.
 
 When Pebble receives a request to access the metrics endpoint, Pebble will verify that the basic authentication credentials in the request match the identity's username and password.
 
@@ -101,25 +101,31 @@ See more:
 
 ## Deploy the charm and grant access to the user secret
 
-We'll use a configuration file to set `metrics-secret-id` to the secret ID.
-
-First, create a configuration file named `metrics-config.yaml`:
-
-```yaml
-metrics-charm:
-  metrics-secret-id: <secret-id-here>
-```
-
-Then, when deploying the charm, use the `--config` option to pass the configuration file:
+Deploy the charm:
 
 ```bash
-juju deploy <charm-name> --config metrics-config.yaml
+juju deploy <charm-name>
 ```
 
 After deploying the charm, {external+juju:ref}`grant access <command-juju-grant-secret>` to the user secret:
 
 ```bash
 juju grant-secret metrics-user-password <charm-name>
+```
+
+Grant access before you set `metrics-secret-id`. Otherwise, the charm can't read the secret in its `config-changed` handler, and the hook fails.
+
+We'll use a configuration file to set `metrics-secret-id` to the secret ID. Create a configuration file named `metrics-config.yaml`:
+
+```yaml
+<charm-name>:
+  metrics-secret-id: <secret-id-here>
+```
+
+Then use the `--file` option of `juju config` to pass the configuration file:
+
+```bash
+juju config <charm-name> --file metrics-config.yaml
 ```
 
 ## Access the metrics endpoint

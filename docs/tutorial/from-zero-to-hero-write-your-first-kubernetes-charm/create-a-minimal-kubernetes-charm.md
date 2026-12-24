@@ -373,10 +373,10 @@ The result should be similar to the following output:
 unit: commands[1]> coverage report
 Name                  Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------
-src/charm.py             25      5      4      2    76%   34, 38-42
-src/fastapi_demo.py       8      3      0      0    62%   35-37
+src/charm.py             28      8      4      2    69%   34, 38-45
+src/fastapi_demo.py       8      3      0      0    62%   19-21
 -----------------------------------------------------------------
-TOTAL                    33      8      4      2    73%
+TOTAL                    36     11      4      2    68%
   unit: OK (1.91=setup[0.09]+cmd[1.54,0.28] seconds)
   congratulations :) (1.93 seconds)
 ```

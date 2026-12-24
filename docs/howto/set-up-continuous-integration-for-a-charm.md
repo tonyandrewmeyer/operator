@@ -120,16 +120,17 @@ This single job runs every integration test module sequentially. As your suite g
 
 We recommend running integration tests with [Spread](https://github.com/canonical/spread), which runs each test module as its own job. Total time is then bounded by the slowest module rather than the sum of all modules.
 
-Your charm needs two things:
+Your charm needs three things:
 
 - A Spread configuration file called `spread.yaml`.
+- A file called `spread/.extension`, which tells Spread how to allocate machines for the `craft` backend.
 - One file `spread/integration/<module>/task.yaml` per test module.
 
 For a configuration you can copy, see the [httpbin-demo charm](https://github.com/canonical/operator/tree/main/examples/httpbin-demo).
 
 Charmcraft also has an experimental `charmcraft test` command, which is a wrapper around Spread. We suggest using Spread directly until `charmcraft test` is finalised. The workflow below uses `charmcraft test` as a convenient way to install and configure Spread.
 
-A minimal workflow looks like:
+A minimal workflow looks like the following. Use this `integration` job instead of the one in [](#set-up-ci-integration).
 
 ```yaml
   integration:

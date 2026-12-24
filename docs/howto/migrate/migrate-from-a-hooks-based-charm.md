@@ -45,7 +45,9 @@ $ tree .
 ├── metadata.yaml
 ├── microsample-ha.png
 ├── README.md
-└── revision
+├── RELEASE-TO-CHARMHUB.md
+├── revision
+└── services.yaml
 ```
 
 By looking at the `hooks` folder, we can already tell that there are two categories of hooks we'll need to port;
@@ -82,6 +84,7 @@ parts:
       - hooks
       - icon.svg
       - metadata.yaml
+      - services.yaml
 ```
 This is a spec required to make charmcraft work in 'legacy mode' and support older charm frameworks, such as the hooks charm we are working with.
 As such, if we take a look at the packed `.charm` file, we'll see that the files and folders listed in 'prime' are copied over one-to-one in the archive.
@@ -164,7 +167,7 @@ class Microsample(ops.CharmBase):
         # etc ...
 ```
 Let's begin with `install`.
-The `/hooks/install` script checks if a snap package is installed; if not, it installs it. We need to still reach out to a shell to grab the `snap` package info and install the package, but we can have the logic and the status management in Python, which is nice. We use `subprocessing.check_call` to reach out to the OS. And yes, there is a better way to do this, we'll get to that later.
+The `/hooks/install` script installs the `microsample` snap. In Python, we'll also check whether the snap is already installed, and only install it if it isn't. We need to still reach out to a shell to grab the `snap` package info and install the package, but we can have the logic and the status management in Python, which is nice. We use `subprocessing.check_call` to reach out to the OS. And yes, there is a better way to do this, we'll get to that later.
 
 ```python
 def _on_install(self, _event):
@@ -178,7 +181,7 @@ def _on_install(self, _event):
 
     if not is_microsample_installed:
         self.unit.status = ops.MaintenanceStatus('installing microsample')
-        out = check_call('snap install microsample --edge')
+        out = check_call('snap install microsample --edge'.split(' '))
 
     self.unit.status = ops.ActiveStatus()
 ```
@@ -214,9 +217,10 @@ That allows us to fetch the Relation wherever we need it and access its contents
 ```python
 def _on_website_relation_joined(self, _event):
     relation = self._get_website_relation()
+    address = self.model.get_binding(relation).network.bind_address
     relation.data[self.unit].update({
-        'hostname': self.private_address,
-        'port': self.port,
+        'hostname': str(address),
+        'port': self.config['port'],
     })
 ```
 

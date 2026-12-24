@@ -21,7 +21,7 @@ As you work on your charm, commit your changes after every significant change. Y
 Charms run using the Python version provided by the base Ubuntu version. Write
 charm code that will run with the Python version of the oldest base you support.
 
-See also: {external+juju:ref}`Juju | Roadmap and releases <releasenotes>`
+See also: {external+juju:ref}`Juju | Release notes <releasenotes>`
 
 ```{admonition} Best practice
 :class: hint
@@ -206,13 +206,17 @@ logger = logging.getLogger(__name__)
 def install() -> None:
     """Install the server from a snap."""
     subprocess.run(
-        ['snap', 'install', 'demo-server'], capture_output=True, check=True
+        ['/usr/bin/snap', 'install', 'demo-server'],
+        capture_output=True,
+        check=True,
     )
 
 
 def start() -> None:
     """Start the server."""
-    subprocess.run(['demo-server', 'start'], capture_output=True, check=True)
+    subprocess.run(
+        ['/snap/bin/demo-server', 'start'], capture_output=True, check=True
+    )
 
 
 def get_version() -> str:

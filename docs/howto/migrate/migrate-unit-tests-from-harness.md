@@ -166,6 +166,8 @@ def test_get_value_action():
     assert ctx.action_results == {'out-value': 'foo'}
 ```
 
+The test `test_get_value_action_failed` fails with the same error. Fix it in the same way, by adding a mock container to its input state.
+
 In [](#harness-migration-container), we'll work through a more realistic example that shows:
 
 - How to test the pebble-ready event handler.

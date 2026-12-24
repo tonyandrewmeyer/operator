@@ -18,10 +18,15 @@ For example, using the hash of the latest HEAD commit as the version:
 ```shell
 $ git rev-parse HEAD > version
 $ ls
-lib      src    tox.ini charmcraft.yaml  LICENSE  requirements.txt  tests  version
+CONTRIBUTING.md  LICENSE  README.md  charmcraft.yaml  pyproject.toml  src  tests  tox.ini  version
 $ cat version
 0522e1fd009dac78adb3d0652d91a1e8ff7982ae
 ```
+
+The `uv`, `poetry` and `python` plugins only copy the `src` and `lib` directories
+into the packed charm. If your charm uses one of these plugins, the `version` file
+in the root directory isn't included. Write the file during the build instead, as
+shown below.
 
 Typically, your publishing or packing workflow takes care of updating this file, so
 that it will automatically match the revision that you're creating and publishing.
@@ -69,8 +74,8 @@ def test_charm_version_is_set(juju: jubilant.Juju):
     version = juju.status().apps['your-app'].charm_version
     expected_version = subprocess.check_output([
         'git',
-        'rev-parse',
-        'HEAD',
-    ]).decode('utf8')
+        'describe',
+        '--always',
+    ]).decode('utf8').strip()
     assert version == expected_version
 ```

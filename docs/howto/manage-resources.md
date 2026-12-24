@@ -38,8 +38,8 @@ def _on_config_changed(self, event):
         resource_path = self.model.resources.fetch('my-resource')
     except ops.ModelError as e:
         self.unit.status = ops.BlockedStatus(
-            "Something went wrong when claiming resource 'my-resource; "
-            "run `juju debug-log` for more info'"
+            "Something went wrong when claiming resource 'my-resource'; "
+            "run `juju debug-log` for more info"
         )
         # might actually be worth it to just reraise this exception and let the charm error out;
         # depends on whether we can recover from this.
@@ -63,9 +63,9 @@ The [`fetch()`](ops.Resources.fetch) method will raise a [`NameError`](https://d
 Note: During development, it may be useful to specify the resource at deploy time to facilitate faster testing without the need to publish a new charm/resource in between minor fixes. In the below snippet, we create a simple file with some text content, and pass it to the Juju controller to use in place of any published `my-resource` resource:
 
 ```text
-echo "TEST" > /tmp/somefile.txt
+echo "TEST" > $HOME/somefile.txt
 charmcraft pack
-juju deploy ./my-charm.charm --resource my-resource=/tmp/somefile.txt
+juju deploy ./my-charm_amd64.charm --resource my-resource=$HOME/somefile.txt
 ```
 
 ## Test the feature

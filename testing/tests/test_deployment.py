@@ -1497,6 +1497,31 @@ def test_a_peer_sees_one_or_two_relation_changed_for_a_new_unit_depending_on_the
     assert app.units[0].state.unit_status == ActiveStatus("ready=['myapp/1']")
 
 
+@pytest.mark.parametrize(('first_unit', 'expected'), [(0, ['', 'yes']), (1, ['yes'])])
+def test_a_peer_can_see_a_new_unit_before_what_it_writes_in_relation_created(
+    juju: Juju, first_unit: int, expected: list[str]
+):
+    class CreatedWriterCharm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            framework.observe(self.on['replicas'].relation_created, self._on_created)
+
+        def _on_created(self, event: ops.RelationCreatedEvent):
+            event.relation.data[self.unit]['ready'] = 'yes'
+
+    app = juju.deploy(spec(CreatedWriterCharm, PEER_META, config=None))
+    juju.settle()
+    juju.add_unit(app)
+    juju._scheduler = _UnitFirst(first_unit)
+    seen: list[str] = []
+    for dispatch in juju.settle():
+        if (dispatch.unit_id, dispatch.event.name) == (0, 'replicas_relation_changed'):
+            (relation,) = dispatch.state_in.relations
+            assert isinstance(relation, PeerRelation)
+            seen.append(relation.peers_data[1].get('ready', ''))
+    assert seen == expected
+
+
 def test_the_candidates_start_after_the_last_turn_and_wrap_round(juju: Juju):
     deploy_mycharm(juju, num_units=3)
     juju._scheduler = _Second()
@@ -1725,7 +1750,7 @@ def test_a_peer_that_leaves_before_a_unit_sees_it_join_is_never_seen(juju: Juju)
     app = juju.deploy(spec(PeerCharm, PEER_META))
     juju.settle()
     juju.add_unit(app)
-    # Run myapp/1 up to its relation-created, which queues the joins on myapp/0.
+    # Run myapp/1 up to its install, which queues the joins on myapp/0.
     while not juju._queues['myapp', 0]:
         juju._settle(budget=1)
     juju.remove_unit(app, num_units=1)
@@ -1916,6 +1941,36 @@ def test_resolved_with_no_retry_on_relation_created_still_joins_the_unit(juju: J
     juju.config(app, {'fail_on': 'nothing'})
     juju.settle()
     assert list(peer_relation(app.units[0]).peers_data) == [1]
+
+
+def test_peers_see_a_unit_depart_from_a_relation_it_never_ran_relation_created_for(juju: Juju):
+    # A unit is in scope of all its peer relations before it runs
+    # relation-created for the first, so its peers have seen it join both.
+    class SecondUnitFailsCharm(ops.CharmBase):
+        def __init__(self, framework: ops.Framework):
+            super().__init__(framework)
+            for endpoint in ('replicas', 'cluster'):
+                framework.observe(self.on[endpoint].relation_created, self._on_created)
+
+        def _on_created(self, _: ops.EventBase):
+            if self.unit.name.endswith('/1'):
+                raise RuntimeError('cannot relation_created')
+
+    meta = {
+        'name': 'myapp',
+        'peers': {'replicas': {'interface': 'a'}, 'cluster': {'interface': 'b'}},
+    }
+    app = juju.deploy(spec(SecondUnitFailsCharm, meta, config=None))
+    juju.settle()
+    juju.add_unit(app)
+    juju.settle()
+    assert len(app.units[1].state.relations) == 1
+    juju.remove_unit(app, num_units=1)
+    departed = [e for e in events(juju.settle(), 'myapp/0') if e.endswith('_departed')]
+    assert sorted(departed) == ['cluster_relation_departed', 'replicas_relation_departed']
+    for relation in app.units[0].state.relations:
+        assert isinstance(relation, PeerRelation)
+        assert relation.peers_data == {}
 
 
 def test_resolved_needs_a_unit_in_error(juju: Juju):

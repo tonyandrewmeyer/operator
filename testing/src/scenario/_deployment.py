@@ -1229,7 +1229,10 @@ class Juju:
             # Juju's resolver runs relation-broken only for a relation to
             # another application, never a peer relation
             # (internal/worker/uniter/relation/resolver.go).
-            self._leave_peer_scope(app, unit, relation.endpoint)
+        # A unit whose relation-created failed can be in scope of other peer
+        # relations that it hasn't run relation-created for.
+        for endpoint in app._peer_ids:
+            self._leave_peer_scope(app, unit, endpoint)
         # The failed hook counts as run, as it will have once it's resolved.
         if unit._started or (kept and kept[0].event.name == 'start'):
             queue.append(_Queued(Event('stop')))

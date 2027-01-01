@@ -70,23 +70,23 @@ def _juju_parse(s: str) -> _Version | None:
     if major is None:
         return None
     tag = ''
-    minor_text, _, tagged = parts[1].partition('-')
+    minor_text, dash, tagged = parts[1].partition('-')
     minor = _number(minor_text)
     if minor is None:
         return None
     rest = parts[2:]
-    if _:
-        # major.minor-<tag><patch>[.<build>]
+    if dash:
+        # The form is major.minor-<tag><patch>[.<build>].
         letters = tagged.rstrip(string.digits)
         tag, patch_text = letters, tagged[len(letters) :]
         if not tag or any(c not in string.ascii_lowercase for c in tag):
             return None
         patch = _number(patch_text)
     elif rest:
-        # major.minor.<patch>[.<build>]
+        # The form is major.minor.<patch>[.<build>].
         patch = _number(rest.pop(0))
     else:
-        # major.minor
+        # The form is major.minor, which JujuVersion reads as major.minor.0.
         return _Version(major, minor, '', 0, 0)
     if patch is None or len(rest) > 1:
         return None
